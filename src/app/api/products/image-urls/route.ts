@@ -3,13 +3,13 @@ import { getSessionUserSnapshotFromRequest } from "@/lib/auth/session";
 import { roleCanPerformAction } from "@/lib/accounts/permissions";
 import { getOrganizationRolePermissions } from "@/lib/accounts/role-permissions-server";
 import { prisma } from "@/lib/db/prisma";
-import { getStorageType } from "@/lib/storage";
-import { createS3PresignedGetUrl } from "@/lib/storage/s3-storage";
-import { hasAuthorizedProductImageFiles, normalizeProductImageFileIds } from "@/lib/products/image-url-access";
+import { hasAuthorizedProductImageFiles, normalizeProductImageFileIds, productImageUrl } from "@/lib/products/image-url-access";
 import { workspaceScopeFromRequest } from "@/lib/workspace/scope";
 
 export const runtime = "nodejs";
 
+// 客户端签名 URL 缓存的有效期。返回的 URL 现在是稳定的（只依赖不可变的
+// fileId），因此到期后重新签发拿到的仍是同一 URL，浏览器缓存依然命中。
 const signedUrlTtlSeconds = 600;
 const maxFileIds = 100;
 
@@ -28,13 +28,6 @@ async function getCachedRolePermissions(organizationId: string): Promise<RolePer
   const permissions = await getOrganizationRolePermissions(organizationId);
   rolePermissionsCache.set(organizationId, { permissions, cachedAt: now });
   return permissions;
-}
-
-function legacyAssetUrl(storageKey: string, scope: { workspaceId: string; accountId: string; marketplace: string }) {
-  const params = new URLSearchParams({ workspaceId: scope.workspaceId });
-  if (scope.accountId) params.set("accountId", scope.accountId);
-  if (scope.marketplace) params.set("marketplace", scope.marketplace);
-  return `/api/assets/${storageKey.split("/").map(encodeURIComponent).join("/")}?${params.toString()}`;
 }
 
 export async function POST(request: Request) {
@@ -66,7 +59,7 @@ export async function POST(request: Request) {
         workspaceId: scope.workspaceId,
         accountId: scope.accountId,
       },
-      select: { id: true, storageKey: true, storageType: true },
+      select: { id: true },
     });
 
     // Do not reveal whether a missing id belongs to another tenant or account.
@@ -74,15 +67,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "无权读取一个或多个商品图片。" }, { status: 403 });
     }
 
-    const storageType = getStorageType();
+    // Stable, browser-cacheable URLs. The previous implementation issued a
+    // fresh R2 presigned URL on every call; because the signature changes each
+    // time, the browser could never reuse its HTTP cache and re-downloaded
+    // every image from R2 on each preview open. These URLs depend only on the
+    // immutable fileId and are served with a long immutable cache header.
     const expiresAt = new Date(Date.now() + signedUrlTtlSeconds * 1000).toISOString();
-    const urls = await Promise.all(files.map(async (file) => ({
+    const urls = files.map((file) => ({
       fileId: file.id,
-      // Local storage has no browser-reachable object host. Production R2/S3 always uses a signed direct URL.
-      url: storageType === "local" || file.storageType === "local"
-        ? legacyAssetUrl(file.storageKey, scope)
-        : await createS3PresignedGetUrl(file.storageKey, signedUrlTtlSeconds),
-    })));
+      url: productImageUrl(file.id, scope),
+    }));
 
     return NextResponse.json({ urls, expiresAt }, {
       headers: { "Cache-Control": "private, max-age=0, no-store" },
