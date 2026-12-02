@@ -65,7 +65,7 @@ export function canEditSku(
 
 export const SKU_EDIT_DENY_MESSAGE: Record<SkuEditDenyReason, string> = {
   no_role_permission: "没有商品编辑权限。",
-  not_owner: "仅创建人、超级管理员、主管或当前负责人可以修改此商品。",
+  not_owner: "非创建人无权限。",
 };
 
 /**

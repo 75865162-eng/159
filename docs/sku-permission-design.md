@@ -73,7 +73,7 @@ canEditSku(user, rolePermissions, record): boolean
 
 - 后端在 `GET /api/products/[sku]`（详情接口）返回 `permissions: { canEdit: boolean, reason?: string }`，复用第三节的同一判定函数（前后端同一套规则，避免两套逻辑漂移）。
 - `ProductEditor` 的 `canEdit` 由原来的 `canEditProducts`（纯角色级）改为 `canEditProducts && detail.permissions.canEdit`。
-- 保存按钮 `disabled` 已绑定 `!canEdit`（`product-workbench.tsx:2218`），无需改结构；`title` 显示具体原因（"仅创建人/主管/当前负责人可修改"）。
+- 保存按钮 `disabled` 已绑定 `!canEdit`（`product-workbench.tsx:2218`），无需改结构；`title` 显示具体原因（"非创建人无权限。"）。
 - 新建商品、SHOW edit 权限但非负责人：可查看、可导出，按钮置灰。
 - 服务端已返回 403 时，前端弹错沿用 `editorError` 展示（现有链路）。
 
@@ -101,7 +101,7 @@ canEditSku(user, rolePermissions, record): boolean
 1. **主管口径**：含 `operations_supervisor` + `warehouse_supervisor` + `operations_manager`（三类都算）。
 2. **版本恢复**：统一走 `canEditSku`，创建人本人可以通过版本恢复（创建本就是放行条件之一），不再单独禁止。
 3. **流转按钮**：保留（非负责人可见可流转，仅保存按钮置灰）。
-4. **部署目标**：生产服务器 `159.75.203.221`（aecob.com，真实数据所在）；走应急旁路发布，发布时一并执行 migration + 回填（dry-run 确认后 write）。
+4. **部署目标**：生产服务器 `159.75.203.221`（真实数据所在）；走应急旁路发布，发布时一并执行 migration + 回填（dry-run 确认后 write）。
 5. **SKU 排序**：产品列表主排序改为 `sku DESC, createdAt DESC`（同批发布）。
 
 ## 十、实现核对表（已完成）

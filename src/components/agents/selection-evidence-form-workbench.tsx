@@ -103,7 +103,7 @@ export function SelectionEvidenceFormWorkbench() {
   return <div className="space-y-4">
     <Card><CardHeader><CardTitle>本机选品证据</CardTitle></CardHeader><CardContent className="space-y-3">
       <div className="flex flex-wrap items-center gap-3"><label>Slug <select aria-label="Slug" className={field} value={slug} disabled={busy || Boolean(dirty)} onChange={e => setSlug(e.target.value)}><option value="">请选择</option>{slugs.map(s => <option key={s.slug} value={s.slug}>{s.slug} · {s.status}</option>)}</select></label><Button variant="secondary" disabled={busy || Boolean(dirty)} onClick={() => void reloadSlugs()}>刷新目录</Button><Link className="text-sm text-brand underline" href="/agents/market">打开 Market 上传 draft</Link></div>
-      <p className="text-xs text-muted">目录来自当前运行 aecob 的主机。编辑内容只在保存后落盘；有未保存修改时请先保存，再编辑另一区块或切换目录。</p>
+      <p className="text-xs text-muted">目录来自当前运行服务的主机。编辑内容只在保存后落盘；有未保存修改时请先保存，再编辑另一区块或切换目录。</p>
       {environment && <div className="flex flex-wrap gap-2">{([["organization", "组织 ID"], ["actor", "Actor"], ["erpUrl", "ERP URL"], ["cookie", "Cookie"], ["database", "数据库"]] as const).map(([key, label]) => <Badge key={key} tone={environment[key] ? "green" : "gray"}>{label}：{environment[key] ? "已配置" : "未配置"}</Badge>)}</div>}
       {busy && <p role="status">处理中，请稍候…</p>}{error && <p role="alert" className="text-sm text-danger">{error}</p>}{message && <p role="status" className="text-sm text-brand">{message} <Link href="/dashboard" className="underline">查看商品工作区</Link></p>}
       {!busy && !slugs.length && !error && <p className="text-sm text-muted">本机没有可用 Slug，请先完成本地选品采集。</p>}

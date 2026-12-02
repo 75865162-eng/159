@@ -1,11 +1,3 @@
-aecob.com, www.aecob.com {
-	encode zstd gzip
-
-	reverse_proxy 127.0.0.1:3000 {
-		header_up Host {host}
-	}
-}
-
 http://159.75.203.221, http://159-75-203-221.sslip.io {
 	encode zstd gzip
 
