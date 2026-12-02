@@ -155,24 +155,36 @@ export function SmallTextarea({
   onChange,
   size = "default",
   disabled = false,
+  fluid = false,
 }: {
   value: string | number;
   onChange: (value: string) => void;
   size?: "default" | "compact" | "negative" | "supplierCompact" | "supplierMedium" | "supplierWide";
   disabled?: boolean;
+  fluid?: boolean;
 }) {
-  const sizeClass =
+  const heightClass =
     size === "compact"
-      ? "h-[150px] w-[60px] min-w-[60px]"
+      ? "h-[150px]"
       : size === "negative"
-        ? "h-[180px] w-[150px] min-w-[150px]"
+        ? "h-[180px]"
+        : size === "supplierCompact" || size === "supplierMedium" || size === "supplierWide"
+          ? "h-[50px]"
+          : "min-h-20";
+  const widthClass = fluid
+    ? "w-full min-w-0"
+    : size === "compact"
+      ? "w-[60px] min-w-[60px]"
+      : size === "negative"
+        ? "w-[150px] min-w-[150px]"
         : size === "supplierCompact"
-          ? "h-[50px] w-[50px] min-w-[50px]"
+          ? "w-[50px] min-w-[50px]"
           : size === "supplierMedium"
-            ? "h-[50px] w-[150px] min-w-[150px]"
-          : size === "supplierWide"
-            ? "h-[50px] w-[180px] min-w-[180px]"
-            : "min-h-20 w-full min-w-[120px]";
+            ? "w-[150px] min-w-[150px]"
+            : size === "supplierWide"
+              ? "w-[180px] min-w-[180px]"
+              : "w-full min-w-[120px]";
+  const sizeClass = `${heightClass} ${widthClass}`;
 
   return (
     <textarea

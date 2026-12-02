@@ -407,13 +407,14 @@ export function ProductWorkbookDetailSections({
                     <td key={field} className="px-2 py-2">
                       {field === "productUrl" ? (
                         <div className="flex gap-2">
-                          <SmallTextarea size="supplierWide" value={row[field]} onChange={(value) => onSupplierChange(index, field, value)} />
+                          <SmallTextarea fluid size="supplierWide" value={row[field]} onChange={(value) => onSupplierChange(index, field, value)} />
                           <ExternalLinkButton href={row[field]} />
                         </div>
                       ) : field === "cost100" || field === "cost300" ? (
                         <DecimalInput fluid value={Number(row[field]) || 0} onChange={(value) => onSupplierChange(index, field, value)} />
                       ) : (
                         <SmallTextarea
+                          fluid
                           size={getSupplierTextareaSize(field)}
                           value={row[field]}
                           onChange={(value) => onSupplierChange(index, field, value)}
