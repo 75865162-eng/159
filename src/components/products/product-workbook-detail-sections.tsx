@@ -1492,12 +1492,30 @@ function parseCount(value: string) {
   return Number.isFinite(count) ? count : 0;
 }
 
+// A single review original may itself contain line breaks (e.g. pasted straight
+// from Amazon). The persisted value uses real newlines as the *record separator*
+// between the summary line and each original, so we escape line breaks *inside*
+// one original on write and unescape them on read. Without this, one pasted
+// multi-line review silently becomes several separate originals.
+// Escaping is applied in this order so it stays reversible even if the text
+// already contains backslashes: "\" -> "\\" first, then "\n" -> "\n" (literal).
+function encodeOriginalLine(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/\r\n|\r|\n/g, "\\n");
+}
+
+function decodeOriginalLine(value: string): string {
+  // Single pass is required: sequential replaces would misread an escaped
+  // backslash followed by "n" as a newline. Scan left to right instead:
+  // "\\" -> "\" and "\n" (literal) -> real newline.
+  return value.replace(/\\(\\|n)/g, (_match, escaped: string) => (escaped === "n" ? "\n" : "\\"));
+}
+
 function parseNegativePointValue(value: string) {
   const lines = value.split("\n").map((line) => line.trim()).filter(Boolean);
   const firstLine = lines[0] ?? "";
   const match = firstLine.match(/^(.*?)[（(]([0-9]+)[）)]$/);
   const count = match ? match[2] : "";
-  const originals = lines.slice(match || firstLine ? 1 : 0);
+  const originals = lines.slice(match || firstLine ? 1 : 0).map(decodeOriginalLine);
 
   return {
     summary: match ? match[1].trim() : firstLine,
@@ -1508,7 +1526,7 @@ function parseNegativePointValue(value: string) {
 
 function buildNegativePointValue(value: { summary: string; count: string; originals: string[] }) {
   const title = value.count.trim() ? `${value.summary.trim()}（${value.count.trim()}）` : value.summary.trim();
-  return [title, ...value.originals.map((item) => item.trim()).filter(Boolean)].filter(Boolean).join("\n");
+  return [title, ...value.originals.map((item) => encodeOriginalLine(item.trim())).filter(Boolean)].filter(Boolean).join("\n");
 }
 
 function parseOriginalCount(count: string) {
