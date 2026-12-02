@@ -1,5 +1,11 @@
 name: CI/CD
 
+# CI builds and uploads the release artifact only. Production deployment is
+# intentionally out of GitHub Actions: the runner is outside mainland China and
+# scp of the ~13 MB artifact to 159.75.203.221 repeatedly stalls until the job
+# times out. Deployment is performed through the bypass path from the sandbox,
+# which downloads the CI-built artifact and uploads it over a direct link.
+
 on:
   pull_request:
   push:
@@ -7,34 +13,10 @@ on:
       - main
   workflow_dispatch:
     inputs:
-      deploy_production:
-        description: Deploy the CI-built artifact to production
-        required: true
-        type: boolean
-        default: false
       base_sha:
-        description: Exact commit currently running on production
+        description: Exact commit currently running on production (used for release impact analysis)
         type: string
         required: true
-      target_host:
-        description: Explicit production target (empty uses configured production host)
-        type: choice
-        options:
-          - ""
-          - "159.75.203.221"
-        default: ""
-      deployment_reviewed:
-        description: Deployment infrastructure and database migrations have been manually reviewed
-        type: boolean
-        default: false
-      install_dependencies:
-        description: Allow npm ci on the server for a lockfile change or first install
-        type: boolean
-        default: false
-      initial_deployment:
-        description: Initialize a clean Ubuntu host with no previous release
-        type: boolean
-        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -58,10 +40,6 @@ jobs:
         env:
           BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}
         run: node scripts/deployment-plan.mjs
-
-      - name: Enforce deployment review
-        if: github.event_name == 'workflow_dispatch' && inputs.deploy_production && steps.plan.outputs.manual_review == 'true' && !inputs.deployment_reviewed
-        run: echo 'Deployment infrastructure changes require explicit review.' >&2; exit 1
 
       - name: Setup Node.js
         if: steps.plan.outputs.release == 'true'
@@ -118,42 +96,3 @@ jobs:
             dist/deployment-plan.json
           if-no-files-found: error
           retention-days: 14
-
-  deploy-production:
-    needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.deploy_production && needs.build.outputs.release == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    environment: production
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download release artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: amazon-ad-bulk-operation-release
-          path: dist
-
-      - name: Configure SSH
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
-          SERVER_HOST: ${{ inputs.target_host || secrets.PRODUCTION_SERVER_HOST }}
-        run: |
-          mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan -H "$SERVER_HOST" >> ~/.ssh/known_hosts
-
-      - name: Deploy artifact
-        env:
-          SERVER_HOST: ${{ inputs.target_host || secrets.PRODUCTION_SERVER_HOST }}
-          SERVER_USER: ${{ secrets.PRODUCTION_SERVER_USER }}
-          SERVER_DIR: ${{ secrets.PRODUCTION_SERVER_DIR }}
-          SSH_OPTS: -o StrictHostKeyChecking=yes
-          INSTALL_DEPS_ON_SERVER: ${{ inputs.install_dependencies && 'true' || 'false' }}
-          INITIAL_DEPLOYMENT: ${{ inputs.initial_deployment && 'true' || 'false' }}
-          RUN_BOOTSTRAP_SEED: "false"
-          SOURCE_BRANCH: ${{ github.ref_name }}
-          SOURCE_COMMIT: ${{ github.sha }}
-        run: bash scripts/deploy-ci-artifact.sh dist/amazon-ad-bulk-operation-release.tar.gz

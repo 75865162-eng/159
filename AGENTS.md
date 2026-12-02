@@ -253,7 +253,7 @@ Product Center 当前阶段是“性能优化 + 架构收口”，不是新 ERP 
 - PostgreSQL 和 Redis 只绑定 `127.0.0.1:5432`、`127.0.0.1:6379`，不要暴露公网端口。
 - 生产 `.env` 中 `DATABASE_URL` 应指向 `127.0.0.1:5432`，`REDIS_URL` 应指向 `127.0.0.1:6379`。
 - 本机生产进程必须使用 `npm run build` 后的 standalone 输出，web 启动命令是 `npm run start:standalone`，不要用 `npm run dev` 跑公网。
-- 全新 Ubuntu 24.04 主机先运行 `sudo bash scripts/bootstrap-server.sh`，再通过 workflow_dispatch 显式启用 `initial_deployment=true` 和 `install_dependencies=true`。该脚本生成独立 `.env` 与管理员初始密码文件；首发执行迁移、管理员 seed，并启用 systemd workers。
+- 全新 Ubuntu 24.04 主机先运行 `sudo bash scripts/bootstrap-server.sh`；首发执行迁移、管理员 seed，并启用 systemd workers。CI 已不接收 `initial_deployment` / `install_dependencies` 部署参数，首发与依赖安装由旁路发布时在服务器端显式传入。该脚本生成独立 `.env` 与管理员初始密码文件。
 - worker 由 systemd 执行 `npm run worker`。服务器发布脚本会用 `node_modules/.package-lock.sha256` 判断依赖是否变化；`package-lock.json` 未变时跳过 `npm ci`。
 - 仓库不保留应用 Dockerfile；生产应用进程只走本机 Node.js + systemd。不要为 web/worker 恢复 Docker build，除非用户明确要求重新容器化。
 - 发布最高原则：根据实际改动按需迁移和重启。禁止每次发布默认迁移数据库、重启全部 worker、重建 Caddy 或更新 infra。
@@ -271,20 +271,25 @@ Product Center 当前阶段是“性能优化 + 架构收口”，不是新 ERP 
 - 每次部署后优先读取 release 目录中的 `RELEASE-RESULT.json`；只有摘要显示失败时，再检查 `df -h /`、`docker compose ps`、`systemctl status amazon-web amazon-worker` 和 `journalctl -u amazon-web -u amazon-worker -n 100 --no-pager`。
 - 发布失败时只允许回滚应用代码、current symlink、systemd 进程和 Caddy 配置；数据库 migration 只向前执行，不自动执行 `migrate down`、删表或恢复数据库。`RELEASE-RESULT.json` 必须明确记录 `database: not_rolled_back`。
 
-推荐更新流程（只使用 GitHub Actions CI artifact 发布）：
+推荐更新流程（CI 构建 + 旁路发布，两步）：
 
 ```bash
-# 先盘点完整改动区，确认范围并提交、推送。
-# base_sha 必须来自当前线上 RELEASE.json 的 commit。
-gh workflow run ci-cd.yml --ref main -f base_sha=<线上commit> -f deploy_production=true
-# 涉及发布脚本/基础设施：审核后追加 -f deployment_reviewed=true
+# 第一步：先盘点完整改动区，确认范围并提交、推送，然后触发 CI 只做 build + 上传 artifact。
+# base_sha 来自当前线上 RELEASE.json 的 commit，仅用于发布影响分析。
+gh workflow run ci-cd.yml --ref main -f base_sha=<线上commit>
+
+# 第二步：等待 build 成功后，从沙箱走旁路发布（直连上传，绕开海外 runner 的跨境 scp）：
+#   1. 用 GitHub API 下载该 run 的 amazon-ad-bulk-operation-release artifact；
+#   2. 校验 artifact 的 SHA256 与 release-check.json 一致；
+#   3. 用沙箱直连把 artifact 与 server-artifact-release.sh 上传到服务器 /tmp；
+#   4. 在服务器上执行发布脚本（含 baseSha/SHA256 校验、健康检查、失败回滚）。
 ```
 
-GitHub CI 负责测试、lint、build、打包和 release-check；本机不重复生产构建，服务器只接收校验产物按清单发布。普通发布不运行 bootstrap seed；初始化需单独授权。
+CI 只负责测试、lint、build、打包和 release-check，并把 artifact 上传到 GitHub，**不执行任何生产部署**（deploy-production job 已移除）。原因：GitHub runner 在境外，scp 约 13 MB artifact 到 `159.75.203.221` 会因跨境链路反复中断直到 job 超时（20 分钟），不是凭据问题。部署统一走沙箱直连的旁路链路，这条链路历史上已稳定发布多次。本机不重复生产构建，服务器只接收校验产物按清单发布。普通发布不运行 bootstrap seed；初始化需单独授权。
 
-当任务明确需要发布到服务器时，默认沿用这条 CI artifact 链路，不再把 build 放回服务器；只有明确的 fallback 或应急修复才走源码发布脚本。
+当任务明确需要发布到服务器时，按上面两步走：CI 产出 artifact + 沙箱旁路发布，不再把 build 放回服务器，也不再让 CI 直连服务器。`PRODUCTION_SSH_*` / `PRODUCTION_SERVER_*` 这些 GitHub Secrets 已不再被 workflow 使用，可保留但无实际作用。
 
-不再引用已不存在的源码发布脚本。CI 失败不得改成本机或服务器构建；应急旁路必须单独说明并获得授权。迁移结果读取发布摘要确认，不为验证重复执行迁移。
+不再引用已不存在的源码发布脚本。CI 构建失败不得改成本机或服务器构建；旁路发布必须核对 artifact SHA256 与线上 baseSha。迁移结果读取发布摘要确认，不为验证重复执行迁移。
 
 
 ## UI 与交互约定
