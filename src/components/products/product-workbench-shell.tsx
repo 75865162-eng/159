@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import { productStatusLabels, productStatusOptions, productStatusTones } from "@/data/products";
 import { useVirtualRows } from "@/lib/hooks/use-virtual-rows";
 import { getProductListImage } from "@/lib/products/image-assets";
-import { useProductImageUrls } from "@/lib/products/signed-image-urls";
 import type { Product } from "@/lib/products/types";
 import {
   formatAssigneeList,
@@ -35,13 +34,27 @@ function formatProductCreatedAtDisplay(value?: string): string | { dateText: str
   return { dateText, timeText };
 }
 
-function ProductListThumbnail({ src, alt, onRefresh }: { src: string; alt: string; onRefresh?: () => void }) {
+function productThumbnailUrl(fileId: string): string {
+  const base = `/api/products/thumbnails/${encodeURIComponent(fileId)}`;
+  try {
+    const stored = window.localStorage.getItem("amazon_bulk_ad_workspace_scope");
+    const scope = stored ? (JSON.parse(stored) as Record<string, unknown>) : {};
+    const params = new URLSearchParams();
+    if (typeof scope.workspaceId === "string" && scope.workspaceId) params.set("workspaceId", scope.workspaceId);
+    if (typeof scope.accountId === "string" && scope.accountId) params.set("accountId", scope.accountId);
+    if (typeof scope.marketplace === "string" && scope.marketplace) params.set("marketplace", scope.marketplace);
+    const query = params.toString();
+    return query ? `${base}?${query}` : base;
+  } catch {
+    return base;
+  }
+}
+
+function ProductListThumbnail({ src, alt }: { src: string; alt: string }) {
   const [failed, setFailed] = useState(false);
-  const [refreshed, setRefreshed] = useState(false);
 
   useEffect(() => {
     setFailed(false);
-    setRefreshed(false);
   }, [src]);
 
   if (!src || failed) {
@@ -57,14 +70,7 @@ function ProductListThumbnail({ src, alt, onRefresh }: { src: string; alt: strin
       decoding="async"
       fetchPriority="low"
       className="h-full w-full object-contain"
-      onError={() => {
-        if (!refreshed && onRefresh) {
-          setRefreshed(true);
-          onRefresh();
-          return;
-        }
-        setFailed(true);
-      }}
+      onError={() => setFailed(true)}
     />
   );
 }
@@ -215,9 +221,6 @@ export function ProductTable({
     enabled: products.length > 0,
   });
   const visibleProducts = products.slice(virtualRows.startIndex, virtualRows.endIndex);
-  const { urls: signedImageUrls, refresh: refreshSignedImageUrls, error: signedImageError } = useProductImageUrls(
-    visibleProducts.map((product) => product.imageFileId),
-  );
 
   return (
     <div className="min-w-0 overflow-hidden rounded-lg border border-border bg-white">
@@ -281,7 +284,9 @@ export function ProductTable({
                 ) : null}
                 {visibleProducts.map((product) => {
                   const listImage = getProductListImage(product);
-                  const imageSource = product.imageFileId ? signedImageUrls[product.imageFileId] || "" : listImage;
+                  // List thumbnails use a stable server-cached URL instead of a
+                  // per-request R2 signed link. Large images/previews are untouched.
+                  const imageSource = product.imageFileId ? productThumbnailUrl(product.imageFileId) : listImage;
                   const overdue = product.isOverdue ?? isProductWorkflowOverdue(product);
 
                   return (
@@ -297,13 +302,7 @@ export function ProductTable({
                           onMouseEnter={() => onPrefetchProduct?.(product.sku)}
                         >
                           {imageSource ? (
-                            <ProductListThumbnail
-                              src={imageSource}
-                              alt={product.chineseName}
-                              onRefresh={product.imageFileId ? () => void refreshSignedImageUrls([product.imageFileId!]).catch(() => undefined) : undefined}
-                            />
-                          ) : product.imageFileId ? (
-                            signedImageError ? <ImagePlus className="h-5 w-5 text-danger" aria-label="图片授权或加载失败" /> : <LoaderCircle className="h-4 w-4 animate-spin text-muted" aria-label="图片加载中" />
+                            <ProductListThumbnail src={imageSource} alt={product.chineseName} />
                           ) : (
                             <ImagePlus className="h-5 w-5 text-muted" />
                           )}

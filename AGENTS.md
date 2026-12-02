@@ -244,7 +244,8 @@ Product Center 当前阶段是“性能优化 + 架构收口”，不是新 ERP 
 - 服务器 `.env` 路径：`/opt/amazon-ad-bulk-operation/.env`。这里保存 `AUTH_SECRET`、管理员 bootstrap 配置、R2/S3 配置等敏感运行环境变量。
 - 管理员登录信息保存位置：`/root/amazon-ad-bulk-credentials.txt`。不要把密码写入仓库文档。
 - 生产服务器文件存储：Cloudflare R2，`STORAGE_DRIVER=r2`，bucket 为 `amazon-bulk-uploads`。切换 R2 必须另行配置目标环境密钥和明确对象数据范围。R2/S3 密钥只允许写在服务器 `.env` 或受控密钥管理中，不要提交到仓库或写入文档。
-- 本地开发可继续使用 `STORAGE_DRIVER=local` 和 `uploads/`。更新生产系统时，不要把本地 local uploads 覆盖到服务器，也不要把生产 R2 设置改回 local。
+- 产品列表缩略图使用服务端磁盘缓存：首次访问从 R2 拉取 160px 缩略图落盘到 `THUMB_CACHE_DIR`，之后直接读本地，避免每次开列表都跨境访问 R2。该缓存只服务列表小图；大图/详情预览仍走 R2 签名直链，不落盘。`THUMB_CACHE_DIR` 由 `deploy/systemd/amazon-web.service` 固定为 `/opt/amazon-ad-bulk-operation/thumb-cache`（持久目录，位于 release 外），不要把它写进 release 目录或 git。缓存按 FileObject id 命名且不可变，可安全跨发布保留；如需清缓存，删除该目录内容即可，系统会自动重建。
+- 本地开发可继续使用 `STORAGE_DRIVER=local` 和 `uploads/`；未设置 `THUMB_CACHE_DIR` 时缓存默认落 `uploads/thumb-cache`（已 gitignore）。更新生产系统时，不要把本地 local uploads 覆盖到服务器，也不要把生产 R2 设置改回 local。
 - 部署同步必须排除大目录和历史产物：`.git`、`node_modules`、`node_modules.*`、`.next`、`.next-*`、`uploads`、`coverage`、`out`、`build`。
 - 项目目录里曾出现过 `node_modules.broken-audit-fix-*`、`.next-build.broken-*`、`.next-build-stale-*` 等历史目录；这些目录绝不能同步到服务器。
 - 不要使用会把整个本地工作区无差别覆盖到服务器的命令。同步前先确认排除规则；优先使用带 `--exclude` 的 `rsync`。

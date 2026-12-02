@@ -11,6 +11,9 @@ Environment=NODE_ENV=production
 Environment=PORT=3000
 Environment=HOSTNAME=127.0.0.1
 Environment=NEXT_TELEMETRY_DISABLED=1
+# Persistent thumbnail disk cache. Must live outside the release directory
+# (/opt/amazon-ad-bulk-current is a symlink that swaps on every deploy).
+Environment=THUMB_CACHE_DIR=/opt/amazon-ad-bulk-operation/thumb-cache
 ExecStart=/usr/bin/npm run start:standalone
 Restart=always
 RestartSec=5
