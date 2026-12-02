@@ -149,6 +149,7 @@ export function createProductListItem(record: {
   englishName: string;
   image?: string;
   imageFileId?: string;
+  warmFileIds?: string[];
   asin?: string;
   status: string;
   selectionOwner: string;
@@ -176,6 +177,7 @@ export function createProductListItem(record: {
     englishName: record.englishName,
     image: record.image,
     imageFileId: record.imageFileId,
+    warmFileIds: record.warmFileIds,
     asin: record.asin,
     status,
     currentOwner: record.currentOwner ?? "",

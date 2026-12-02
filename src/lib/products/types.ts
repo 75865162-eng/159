@@ -176,6 +176,10 @@ export type Product = {
   hsCode: string;
   images: string[];
   imageAssets?: ProductImageAsset[];
+  // Preview (1600px) fileIds for the main image and competitor hot variants,
+  // returned by the lightweight list query so the browser can warm them while
+  // idle after the list thumbnails are visible. Never persisted as product data.
+  warmFileIds?: string[];
   competitorAsins: string[];
   productWeightG: number;
   packageWeightG: number;
@@ -215,6 +219,9 @@ export type ProductListItem = {
   englishName: string;
   image?: string;
   imageFileId?: string;
+  // Preview (1600px) fileIds for main image + competitor hot variants, used by
+  // the client to warm detail previews during list idle time.
+  warmFileIds?: string[];
   asin?: string;
   status: ProductStatus;
   currentOwner: string;

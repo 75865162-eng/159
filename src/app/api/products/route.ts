@@ -245,6 +245,9 @@ function mapProductListRow(record: Record<string, unknown>): ProductListItem {
     englishName: String(record.englishName ?? ""),
     image: toOptionalImageUrl(record.image),
     imageFileId: toOptionalString(record.imageFileId),
+    warmFileIds: Array.isArray(record.warmFileIds)
+      ? (record.warmFileIds as unknown[]).filter((id): id is string => typeof id === "string" && Boolean(id.trim()))
+      : [],
     asin: toOptionalString(record.asin),
     status: String(record.status ?? "pending"),
     selectionOwner: toOptionalString(record.selectionOwner) ?? "",
@@ -538,6 +541,24 @@ export async function getProductsResponse(
               CASE WHEN LOWER(LEFT(COALESCE(image_asset.asset->>'thumbFileId', ''), 14)) <> 'product-image-' THEN NULLIF(image_asset.asset->>'thumbFileId', '') END,
               CASE WHEN LOWER(LEFT(COALESCE(image_asset.asset->>'id', ''), 14)) <> 'product-image-' THEN NULLIF(image_asset.asset->>'id', '') END
             ) AS "imageFileId"
+            ,COALESCE((
+              SELECT ARRAY(
+                SELECT DISTINCT file_id FROM (
+                  SELECT NULLIF(image_asset.asset->>'previewFileId', '') AS file_id
+                  UNION ALL
+                  SELECT NULLIF(comp.asset#>>'{hotVariantImageAsset,previewFileId}', '')
+                  FROM jsonb_array_elements(
+                    CASE
+                      WHEN jsonb_typeof(r."payload"#>'{workbookDetail,competitors}') = 'array'
+                      THEN r."payload"#>'{workbookDetail,competitors}'
+                      ELSE '[]'::jsonb
+                    END
+                  ) AS comp(asset)
+                ) previews
+                WHERE file_id IS NOT NULL
+                  AND LOWER(LEFT(file_id, 14)) <> 'product-image-'
+              )
+            ), ARRAY[]::text[]) AS "warmFileIds"
           FROM "ProductRecord" r
           LEFT JOIN "ProductSummaryRecord" s
             ON s."productRecordId" = r."id"

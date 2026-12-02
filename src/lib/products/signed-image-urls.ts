@@ -174,6 +174,60 @@ export function prewarmDetailImages(fileIds: Array<string | undefined>): void {
   });
 }
 
+/**
+ * Warm the preview (1600px) variants of a batch of images while the list is
+ * idle. These are the main image + competitor hot variants collected by the
+ * lightweight list query (warmFileIds). Signing goes through the same batched
+ * endpoint as detail images; URLs are cached in urlCache and marked in
+ * warmedDetailImages, so a later detail open skips them automatically and only
+ * warms the originals. Best-effort: failures release their key for a retry.
+ */
+export function prewarmPreviewImages(fileIds: Array<string | undefined>): void {
+  if (typeof window === "undefined") return;
+  const scopeKey = JSON.stringify(getScopeHeaders());
+  const ids = [...new Set(fileIds.map((id) => id?.trim()).filter((id): id is string => Boolean(id)))];
+  const fresh = ids.filter((id) => {
+    const cached = urlCache.get(id);
+    const alreadyWarm = warmedDetailImages.has(`${scopeKey}::${id}`);
+    return !alreadyWarm && !(cached && cached.scopeKey === scopeKey && cached.expiresAt > Date.now() + refreshSkewMs);
+  });
+  if (!fresh.length) return;
+
+  fresh.forEach((id) => warmedDetailImages.add(`${scopeKey}::${id}`));
+
+  void (async () => {
+    const failures: string[] = [];
+    // The signing endpoint caps at 100 fileIds per request; chunk to stay within.
+    for (let offset = 0; offset < fresh.length; offset += 100) {
+      const chunk = fresh.slice(offset, offset + 100);
+      try {
+        const urls = await refreshProductImageUrls(chunk);
+        const queue = [...urls.values()];
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < queue.length) {
+            const url = queue[cursor++];
+            try {
+              await loadImageIntoCache(url);
+            } catch {
+              failures.push(url);
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(PREWARM_CONCURRENCY, queue.length) }, worker));
+      } catch {
+        chunk.forEach((id) => failures.push(id));
+      }
+    }
+    if (failures.length) {
+      for (const id of fresh) {
+        const cached = urlCache.get(id);
+        if (cached && failures.includes(cached.url)) warmedDetailImages.delete(`${scopeKey}::${id}`);
+      }
+    }
+  })();
+}
+
 export function useProductImageUrls(fileIds: Array<string | undefined>) {
   const fileIdsKey = fileIds.filter((id): id is string => Boolean(id?.trim())).map((id) => id.trim()).join("|");
   const normalizedIds = useMemo(() => fileIdsKey ? [...new Set(fileIdsKey.split("|"))] : [], [fileIdsKey]);

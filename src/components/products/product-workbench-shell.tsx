@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { productStatusLabels, productStatusOptions, productStatusTones } from "@/data/products";
 import { useVirtualRows } from "@/lib/hooks/use-virtual-rows";
 import { getProductListImage } from "@/lib/products/image-assets";
+import { prewarmPreviewImages } from "@/lib/products/signed-image-urls";
 import type { Product } from "@/lib/products/types";
 import {
   formatAssigneeList,
@@ -268,6 +269,30 @@ export function ProductTable({
     enabled: products.length > 0,
   });
   const visibleProducts = products.slice(virtualRows.startIndex, virtualRows.endIndex);
+
+  // After the 160px thumbnails are visible, warm each seen SKU's main + competitor
+  // preview (1600px) in the background while the browser is idle. Only SKUs that
+  // have entered the viewport (virtual rows, plus overscan) are queued; the set
+  // prevents re-warming on every scroll. Big images are NOT downloaded here —
+  // originals are warmed only after the user opens a SKU's detail.
+  const warmedSkusRef = useRef<Set<string>>(new Set());
+  const visibleSkuKey = visibleProducts.map((product) => product.sku).join("|");
+  useEffect(() => {
+    const freshSkus = visibleProducts.filter((product) => !warmedSkusRef.current.has(product.sku));
+    if (!freshSkus.length) return;
+    freshSkus.forEach((product) => warmedSkusRef.current.add(product.sku));
+    const fileIds = freshSkus.flatMap((product) => product.warmFileIds ?? []);
+    if (!fileIds.length) return;
+    const run = () => prewarmPreviewImages(fileIds);
+    if (typeof window.requestIdleCallback === "function") {
+      const idleId = window.requestIdleCallback(run, { timeout: 2500 });
+      return () => window.cancelIdleCallback(idleId);
+    }
+    const timer = window.setTimeout(run, 600);
+    return () => window.clearTimeout(timer);
+    // visibleSkuKey captures the visible set without re-running on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleSkuKey]);
 
   // Column widths are a browser-local preference: defaults are applied first, then
   // any widths saved by this browser are restored. Nothing is written to the server.
