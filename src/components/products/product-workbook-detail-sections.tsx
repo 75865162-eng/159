@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { Copy, FileText, ImagePlus, Minus, Plus, Save, X } from "lucide-react";
+import { useResizableColumns } from "@/lib/hooks/use-resizable-columns";
 import { Button } from "@/components/ui/button";
 import { useProductAttachmentActivity } from "./product-attachment-activity";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -45,6 +46,40 @@ import {
 } from "./product-workbench-fields";
 import { calculateExcelPricing } from "./product-workbench-utils";
 import { ProductImageUploadProgressCard, type ProductImageUploadProgress } from "./product-editor-image-panel";
+
+// Default column widths mirror the current auto-layout so the first render is
+// visually unchanged; users can then resize per browser and the widths persist
+// in localStorage only (never written to the server).
+const DETAIL_TABLE_WIDTHS = {
+  competitor: [146, 60, 76, 110, 110, 110, 110, 110, 110, 76, 40, 120, 120, 120, 120, 120, 136, 166],
+  supplier: [245, 197, 197, 197, 67, 67, 67, 67, 167, 77, 77, 197, 197],
+  keyword: [168, 168, 168, 168, 48],
+};
+
+// Default width per pricing header; the visible columns depend on the
+// "show optional metrics" toggle, so widths are derived from the visible set.
+const PRICING_HEADER_WIDTHS: Record<string, number> = {
+  "品名": 236,
+  "长\ncm": 76,
+  "宽\ncm": 76,
+  "高\ncm": 76,
+  "实际重\nKg": 76,
+  "材积重\nKg": 64,
+  "建议售价\n(USD)": 76,
+  "采购成本\n（RMB）": 76,
+  "FBA配送费\n(USD)": 76,
+  "3.5%燃油$": 76,
+  "海运单价\n（RMB）": 67,
+  "海运头程\n（RMB）": 76,
+  "佣金(USD)": 76,
+  "月仓储费(USD)": 76,
+  "汇率": 50,
+  "保本价(USD)": 76,
+  "海运毛利润\n(USD)": 53,
+  "海运毛利润率": 76,
+  "体积重量/磅": 76,
+  "重量/磅": 76,
+};
 
 function isPdfDataUrl(value: string) {
   return value.startsWith("data:application/pdf");
@@ -130,6 +165,11 @@ export function ProductWorkbookDetailSections({
   const [showOptionalPricingMetrics, setShowOptionalPricingMetrics] = useState(false);
   const [lengthUnit, setLengthUnit] = useState<"cm" | "in">("cm");
   const [weightUnit, setWeightUnit] = useState<"kg" | "lb">("kg");
+
+  const competitorCols = useResizableColumns("amazon_bulk_ad_detail_competitor_widths", DETAIL_TABLE_WIDTHS.competitor);
+  const supplierCols = useResizableColumns("amazon_bulk_ad_detail_supplier_widths", DETAIL_TABLE_WIDTHS.supplier);
+  const keywordCols = useResizableColumns("amazon_bulk_ad_detail_keyword_widths", DETAIL_TABLE_WIDTHS.keyword);
+
   const displayValue = (value: number, factor: number) => Number((value / factor).toFixed(4));
   const optionalPricingMetricLabels = new Set([
     "3.5%燃油$",
@@ -161,6 +201,11 @@ export function ProductWorkbookDetailSections({
     "体积重量/磅",
     "重量/磅",
   ];
+  const visiblePricingHeaders = pricingHeaders.filter(
+    (label) => showOptionalPricingMetrics || !optionalPricingMetricLabels.has(label),
+  );
+  const pricingDefaults = [...visiblePricingHeaders.map((label) => PRICING_HEADER_WIDTHS[label] ?? 76), 40];
+  const pricingCols = useResizableColumns("amazon_bulk_ad_detail_pricing_widths", pricingDefaults);
 
   return (
     <div className="space-y-4 [&_textarea]:resize-none">
@@ -178,17 +223,21 @@ export function ProductWorkbookDetailSections({
           </div>
         </CardHeader>
         <CardContent className="thin-scrollbar overflow-auto">
-          <table className={`${showOptionalPricingMetrics ? "min-w-[1540px]" : "min-w-[1160px]"} text-left text-xs`}>
+          <table className="table-fixed text-left text-xs" style={{ width: pricingCols.tableWidth }}>
+            <colgroup>
+              {pricingCols.widths.map((width, index) => (
+                <col key={index} style={{ width }} />
+              ))}
+            </colgroup>
             <thead className="bg-surface-muted text-muted">
               <tr>
-                {pricingHeaders
-                  .filter((label) => showOptionalPricingMetrics || !optionalPricingMetricLabels.has(label))
-                  .map((label) => (
+                {visiblePricingHeaders.map((label, index) => (
                   <th
                     key={label}
-                    className={`px-2 py-2 font-bold ${label === "品名" ? "w-[236px] min-w-[236px]" : ""} ${label === "3.5%燃油$" ? "w-[60px] min-w-[60px]" : ""} ${["建议售价\n(USD)", "采购成本\n（RMB）", "海运毛利润率"].includes(label) ? "text-danger" : ""}`}
+                    className={`relative px-2 py-2 font-bold ${["建议售价\n(USD)", "采购成本\n（RMB）", "海运毛利润率"].includes(label) ? "text-danger" : ""}`}
                   >
                     {["长\ncm", "宽\ncm", "高\ncm", "实际重\nKg", "材积重\nKg"].includes(label) ? <><span className="block">{label.split("\n")[0]}</span><span className="inline-flex rounded border border-border bg-white p-0.5">{(label.endsWith("cm") ? ["cm", "in"] : ["kg", "lb"]).map((unit) => <button type="button" key={unit} aria-label={`${label.split("\n")[0]} ${unit}`} aria-pressed={label.endsWith("cm") ? lengthUnit === unit : weightUnit === unit} className={`rounded px-1 py-0.5 ${(label.endsWith("cm") ? lengthUnit === unit : weightUnit === unit) ? "bg-surface-muted text-foreground" : "text-muted"}`} onClick={() => label.endsWith("cm") ? setLengthUnit(unit as "cm" | "in") : setWeightUnit(unit as "kg" | "lb")}>{unit}</button>)}</span></> : label.includes("\n") ? label.split("\n").map((part, partIndex) => <span key={partIndex} className="block">{part}</span>) : label}
+                    {index < visiblePricingHeaders.length - 1 ? <div {...pricingCols.getResizerProps(index, label)} /> : null}
                   </th>
                 ))}
                 <th className="w-10 min-w-10 px-1 py-2 text-center">
@@ -210,7 +259,7 @@ export function ProductWorkbookDetailSections({
 
                 return (
                   <tr key={index} className="border-t border-border align-top">
-                    <td className="w-[236px] min-w-[236px] px-2 py-2">
+                    <td className="px-2 py-2">
                       <PricingNameInput
                         value={row.name}
                         onChange={(value) => onPricingChange(index, "name", value)}
@@ -222,7 +271,7 @@ export function ProductWorkbookDetailSections({
                     <td className="px-2 py-2"><LivePriceInput value={row.suggestedPrice} onChange={(value) => onPricingChange(index, "suggestedPrice", value)} /></td>
                     <td className="px-2 py-2"><DecimalInput compact value={row.purchaseCost} onChange={(value) => onPricingChange(index, "purchaseCost", value)} /></td>
                     <td className="px-2 py-2"><LivePriceInput value={row.fbaFee} placeholder={calc.automaticFbaFee?.toFixed(2)} onChange={(value) => onPricingChange(index, "fbaFee", value)} /></td>
-                    {showOptionalPricingMetrics && <td className="w-[60px] min-w-[60px] px-2 py-2 font-semibold text-muted metric-tabular">{calc.fuelFee.toFixed(2)}</td>}
+                    {showOptionalPricingMetrics && <td className="px-2 py-2 font-semibold text-muted metric-tabular">{calc.fuelFee.toFixed(2)}</td>}
                     <td className="px-2 py-2"><DecimalInput compact value={row.oceanFreightUnitPrice} onChange={(value) => onPricingChange(index, "oceanFreightUnitPrice", value)} /></td>
                     <ReadonlyMetric value={calc.oceanFreight} />
                     {showOptionalPricingMetrics && <ReadonlyMetric value={calc.commission} />}
@@ -265,16 +314,19 @@ export function ProductWorkbookDetailSections({
           </div>
         </CardHeader>
         <CardContent className="thin-scrollbar h-fit overflow-x-auto overflow-y-hidden">
-          <table className="w-[1960px] table-fixed border-collapse text-left text-xs [&_th]:border [&_th]:border-border [&_td]:border [&_td]:border-border">
+          <table className="table-fixed border-collapse text-left text-xs [&_th]:border [&_th]:border-border [&_td]:border [&_td]:border-border" style={{ width: competitorCols.tableWidth }}>
             <colgroup>
-              {[146, 60, 76, 110, 110, 110, 110, 110, 110, 76, 40, 120, 120, 120, 120, 120, 136, 166].map((width, index) => (
+              {competitorCols.widths.map((width, index) => (
                 <col key={index} style={{ width }} />
               ))}
             </colgroup>
             <thead className="bg-surface-muted text-muted">
               <tr>
-                {["热销变体图片", "ASIN", "近30天销量", "变体数量", "变体类型", "热销变体规格", "热销变体价格($)", "FBA费用($)", "近3个月价格变动备注", "评论数", "评分", "差评点1", "差评点2", "差评点3", "差评点4", "差评点5", "竞品包装尺寸", "备注"].map((label) => (
-                  <th key={label} className="break-words px-1 py-2 font-bold">{label}</th>
+                {["热销变体图片", "ASIN", "近30天销量", "变体数量", "变体类型", "热销变体规格", "热销变体价格($)", "FBA费用($)", "近3个月价格变动备注", "评论数", "评分", "差评点1", "差评点2", "差评点3", "差评点4", "差评点5", "竞品包装尺寸", "备注"].map((label, index, labels) => (
+                  <th key={label} className="relative break-words px-1 py-2 font-bold">
+                    {label}
+                    {index < labels.length - 1 ? <div {...competitorCols.getResizerProps(index, label)} /> : null}
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -367,11 +419,19 @@ export function ProductWorkbookDetailSections({
           </div>
         </CardHeader>
         <CardContent className="thin-scrollbar overflow-auto">
-          <table className="min-w-[1540px] border-collapse text-left text-xs [&_th]:border [&_th]:border-border [&_td]:border [&_td]:border-border">
+          <table className="table-fixed border-collapse text-left text-xs [&_th]:border [&_th]:border-border [&_td]:border [&_td]:border-border" style={{ width: supplierCols.tableWidth }}>
+            <colgroup>
+              {supplierCols.widths.map((width, index) => (
+                <col key={index} style={{ width }} />
+              ))}
+            </colgroup>
             <thead className="bg-surface-muted text-muted">
               <tr>
-                {["供应商产品链接", "厂家名称", "配置", "起订量", "交期", "国内物流费", "相关认证", "专利国家", "产品包装方式", "报价（20套）", "报价（100-500套）", "开票信息", "备注"].map((label) => (
-                  <th key={label} className="px-2 py-2 font-bold">{label}</th>
+                {["供应商产品链接", "厂家名称", "配置", "起订量", "交期", "国内物流费", "相关认证", "专利国家", "产品包装方式", "报价（20套）", "报价（100-500套）", "开票信息", "备注"].map((label, index, labels) => (
+                  <th key={label} className="relative px-2 py-2 font-bold">
+                    {label}
+                    {index < labels.length - 1 ? <div {...supplierCols.getResizerProps(index, label)} /> : null}
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -426,14 +486,20 @@ export function ProductWorkbookDetailSections({
         <CardContent className="space-y-4">
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,1fr)]">
             <div className="thin-scrollbar overflow-auto">
-              <table className="min-w-[720px] text-left text-xs">
+              <table className="table-fixed text-left text-xs" style={{ width: keywordCols.tableWidth }}>
+              <colgroup>
+                {keywordCols.widths.map((width, index) => (
+                  <col key={index} style={{ width }} />
+                ))}
+              </colgroup>
               <thead className="bg-surface-muted text-muted">
                 <tr>
-                  <th className="px-2 py-2">关键词</th>
-                  <th className="px-2 py-2">CPC</th>
-                  <th className="px-2 py-2">月搜索量</th>
-                  <th className="px-2 py-2">ABA周排名</th>
-                  <th className="w-12 px-2 py-2"><span className="sr-only">Amazon 搜索</span></th>
+                  {["关键词", "CPC", "月搜索量", "ABA周排名", "Amazon 搜索"].map((label, index, labels) => (
+                    <th key={label} className={`relative px-2 py-2 ${index === labels.length - 1 ? "w-12" : ""}`}>
+                      {index === labels.length - 1 ? <span className="sr-only">{label}</span> : label}
+                      {index < labels.length - 1 ? <div {...keywordCols.getResizerProps(index, label)} /> : null}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
