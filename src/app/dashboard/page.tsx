@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { getProductsResponse } from "@/app/api/products/route";
 import { AppShell } from "@/components/app-shell/app-shell";
 import { ProductWorkbench } from "@/components/app-shell/lazy-workbenches";
@@ -21,6 +22,8 @@ type DashboardInitialData = {
   summary: ProductListSummary;
 };
 
+type DashboardUser = NonNullable<Awaited<ReturnType<typeof getCurrentUserFromSignedCookie>>>;
+
 function readWorkspaceId(value: string | undefined) {
   if (!value) return "default";
 
@@ -35,11 +38,9 @@ function readWorkspaceId(value: string | undefined) {
 }
 
 async function getDashboardInitialData(
-  user: Awaited<ReturnType<typeof getCurrentUserFromSignedCookie>>,
+  user: DashboardUser,
   permissions: Promise<RolePermissionMap>,
 ): Promise<DashboardInitialData | null> {
-  if (!user) return null;
-
   const [requestHeaders, cookieStore] = await Promise.all([headers(), cookies()]);
 
   const workspaceId = readWorkspaceId(cookieStore.get(workspaceScopeCookieName)?.value);
@@ -78,29 +79,67 @@ async function getDashboardInitialData(
   };
 }
 
+// Skeleton shown while the product list query streams in. The AppShell frame
+// (sidebar + header) is already painted at this point, so only the workbench
+// area shows a placeholder — the user sees the page shell immediately.
+function ProductWorkbenchSkeleton() {
+  return (
+    <div className="space-y-5" aria-busy="true">
+      <div className="rounded-lg border border-border bg-white p-5 shadow-sm">
+        <div className="h-4 w-40 animate-pulse rounded bg-surface-muted" />
+        <div className="mt-4 grid gap-3 md:grid-cols-3">
+          <div className="h-24 animate-pulse rounded-md bg-surface-muted" />
+          <div className="h-24 animate-pulse rounded-md bg-surface-muted" />
+          <div className="h-24 animate-pulse rounded-md bg-surface-muted" />
+        </div>
+      </div>
+      <div className="rounded-lg border border-border bg-white p-5 shadow-sm">
+        <div className="h-4 w-52 animate-pulse rounded bg-surface-muted" />
+        <div className="mt-4 space-y-3">
+          {Array.from({ length: 6 }).map((_, index) => (
+            <div key={index} className="h-12 animate-pulse rounded-md bg-surface-muted" />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+async function DashboardWorkbench({
+  user,
+  permissions,
+}: {
+  user: DashboardUser;
+  permissions: RolePermissionMap;
+}) {
+  const initialData = await getDashboardInitialData(user, Promise.resolve(permissions));
+  return <ProductWorkbench initialData={initialData ?? undefined} />;
+}
+
 export default async function DashboardPage() {
+  // Auth + permissions are needed to render the AppShell chrome and are cheap;
+  // keep them here. The products query is deferred into the Suspense child so
+  // the frame and skeleton stream first and the table fills in when ready.
   const user = await getCurrentUserFromSignedCookie();
-  const rolePermissionsSnapshotPromise = user
-    ? getOrganizationRolePermissionsSnapshot(user.organizationId)
+  const rolePermissionsSnapshot = user
+    ? await getOrganizationRolePermissionsSnapshot(user.organizationId)
     : null;
-  const [initialData, rolePermissionsSnapshot] = user
-    ? await Promise.all([
-      getDashboardInitialData(
-        user,
-        rolePermissionsSnapshotPromise!.then((snapshot) => snapshot.permissions),
-      ),
-      rolePermissionsSnapshotPromise!,
-    ])
-    : [null, null];
+  const permissions = rolePermissionsSnapshot?.permissions;
 
   return (
     <AppShell
       title="产品管理"
       subtitle="商品资料、竞品 ASIN、供应商与尺寸重量的统一工作台"
       initialUser={user}
-      initialRolePermissions={rolePermissionsSnapshot?.permissions ?? null}
+      initialRolePermissions={permissions ?? null}
     >
-      <ProductWorkbench initialData={initialData ?? undefined} />
+      <Suspense fallback={<ProductWorkbenchSkeleton />}>
+        {user && permissions ? (
+          <DashboardWorkbench user={user} permissions={permissions} />
+        ) : (
+          <ProductWorkbench />
+        )}
+      </Suspense>
     </AppShell>
   );
 }
