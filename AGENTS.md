@@ -8,6 +8,7 @@
 
 每接到一个任务，都要默认按“本地 + GitHub 两端对齐、同步闭环、生产级”的标准执行；服务器备份、发布和恢复只在你明确要求时纳入任务范围：
 
+- 单一维护目标：本仓库只维护 `159.75.203.221`（aecob.com）和 GitHub `159` 仓库；其他服务器和仓库只做只读，不部署、不迁移、不写入。
 - 两端对齐：本地开发工作区与 GitHub 仓库的代码、配置、文档和脚本保持一致；涉及发布、配置、数据库、存储、worker、定时任务或外部服务时，只在任务明确要求时再考虑服务器影响。
 - 全改动区同步：执行备份到 GitHub、两端对齐、三端对齐或更新到服务器时，必须把当前工作区改动区里的所有已修改、已删除和未跟踪改动一起纳入盘点、提交、打包、发布或同步范围；不能只处理当前聊天窗口产生的改动。若发现与当前任务无关但已存在的改动，要在同步前说明并按用户确认的范围处理，不得悄悄遗漏。
 - 性能影响预告：如果一个要求或改动可能让系统变慢、增加明显资源消耗、降低 P95 性能、拖慢构建/导入/导出/查询/渲染/AI 请求等关键路径，必须先向用户说明影响、风险和替代方案，获得确认后再改动。
@@ -229,11 +230,11 @@ Product Center 当前阶段是“性能优化 + 架构收口”，不是新 ERP 
 
 - 更新服务器前必须先执行完整改动区盘点：用 `git status --short` 确认所有已修改、已删除和未跟踪改动；只要这些改动属于本次要上线的工作范围，就必须全部纳入 GitHub 同步、artifact 打包和服务器发布，不能只发布当前聊天窗口或当前 agent 修改的文件。
 - 如果发现改动区里有不确定是否该上线的内容，先向用户说明文件清单和风险并等待确认；不要静默跳过，也不要用局部打包、局部 rsync 或局部提交制造本地、GitHub、服务器三端不一致。
-- 新部署目标服务器 IP：`123.207.47.225`。
+- 当前唯一维护的生产服务器 IP：`159.75.203.221`（aecob.com）。本仓库只维护这台服务器，不再部署、迁移或同步到其他服务器；其他服务器和仓库只做只读。
 - SSH 用户：`ubuntu`。
 - 默认服务器目录：`/opt/amazon-ad-bulk-operation`。
-- 新部署访问地址：`http://123.207.47.225`（HTTP 未加密；仅用于用户明确要求的 IP 临时入口）。
-- 旧服务器 `159.75.203.221` 与 `https://aecob.com` 仍在独立运行，保留原有数据库和 R2 数据；新服务器为空库，不自动迁移或同步旧主机数据。不要将两端误认为同一数据集，也不要未经明确要求关闭旧服务器或修改 DNS。
+- 生产访问地址：`https://aecob.com`（另有 `http://159.75.203.221`、`https://159.75.203.221` IP 入口，HTTP 未加密）。
+- 服务器保留现有数据库和 R2 数据；不要未经明确要求关闭服务器或修改 DNS。
 - 服务器系统：Ubuntu 24.04 LTS x64。
 - 生产架构：PostgreSQL 和 Redis 使用 Docker；Next web 和 worker 使用服务器本机 Node.js + systemd；Caddy 使用 Docker 反代到本机 web。
 - Docker Compose 只管理 infra：`postgres`、`redis`。不要再为普通代码更新执行 `docker compose up -d --build web worker`。
@@ -242,7 +243,7 @@ Product Center 当前阶段是“性能优化 + 架构收口”，不是新 ERP 
 - Caddy 证书和配置使用 Docker volumes `amazon-caddy-data`、`amazon-caddy-config` 持久化；不要无备份删除这些 volumes。
 - 服务器 `.env` 路径：`/opt/amazon-ad-bulk-operation/.env`。这里保存 `AUTH_SECRET`、管理员 bootstrap 配置、R2/S3 配置等敏感运行环境变量。
 - 管理员登录信息保存位置：`/root/amazon-ad-bulk-credentials.txt`。不要把密码写入仓库文档。
-- 旧服务器文件存储：Cloudflare R2，`STORAGE_DRIVER=r2`，bucket 为 `amazon-bulk-uploads`。新空库服务器首次安装使用独立 local uploads；切换 R2 必须另行配置目标环境密钥和明确对象数据范围。R2/S3 密钥只允许写在服务器 `.env` 或受控密钥管理中，不要提交到仓库或写入文档。
+- 生产服务器文件存储：Cloudflare R2，`STORAGE_DRIVER=r2`，bucket 为 `amazon-bulk-uploads`。切换 R2 必须另行配置目标环境密钥和明确对象数据范围。R2/S3 密钥只允许写在服务器 `.env` 或受控密钥管理中，不要提交到仓库或写入文档。
 - 本地开发可继续使用 `STORAGE_DRIVER=local` 和 `uploads/`。更新生产系统时，不要把本地 local uploads 覆盖到服务器，也不要把生产 R2 设置改回 local。
 - 部署同步必须排除大目录和历史产物：`.git`、`node_modules`、`node_modules.*`、`.next`、`.next-*`、`uploads`、`coverage`、`out`、`build`。
 - 项目目录里曾出现过 `node_modules.broken-audit-fix-*`、`.next-build.broken-*`、`.next-build-stale-*` 等历史目录；这些目录绝不能同步到服务器。

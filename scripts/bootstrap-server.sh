@@ -4,7 +4,7 @@ set -euo pipefail
 APP_DIR="${APP_DIR:-/opt/amazon-ad-bulk-operation}"
 RELEASES_DIR="${RELEASES_DIR:-/opt/amazon-ad-bulk-releases}"
 CREDENTIALS_FILE="${CREDENTIALS_FILE:-/root/amazon-ad-bulk-credentials.txt}"
-PUBLIC_HOST="${PUBLIC_HOST:-123.207.47.225}"
+PUBLIC_HOST="${PUBLIC_HOST:-159.75.203.221}"
 CI_PUBLIC_KEY_FILE="${CI_PUBLIC_KEY_FILE:-/tmp/amazon-ad-bulk-ci-deploy.pub}"
 
 if [ "$(id -u)" -ne 0 ]; then

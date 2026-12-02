@@ -22,7 +22,6 @@ on:
         options:
           - ""
           - "159.75.203.221"
-          - "123.207.47.225"
         default: ""
       deployment_reviewed:
         description: Deployment infrastructure and database migrations have been manually reviewed

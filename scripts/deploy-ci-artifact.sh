@@ -3,7 +3,7 @@ set -euo pipefail
 
 ARTIFACT_PATH="${1:-dist/amazon-ad-bulk-operation-release.tar.gz}"
 RELEASE_CHECK_PATH="${RELEASE_CHECK_PATH:-$(dirname "$ARTIFACT_PATH")/release-check.json}"
-SERVER_HOST="${SERVER_HOST:-123.207.47.225}"
+SERVER_HOST="${SERVER_HOST:-159.75.203.221}"
 SERVER_USER="${SERVER_USER:-ubuntu}"
 SERVER_DIR="${SERVER_DIR:-/opt/amazon-ad-bulk-operation}"
 SERVER_KEY="${SERVER_KEY:-}"
