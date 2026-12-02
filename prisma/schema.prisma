@@ -339,6 +339,10 @@ model ProductRecord {
   id                           String    @id
   organizationId               String
   userId                       String
+  // Immutable SKU ownership anchors. Empty string means "not backfilled / unresolved";
+  // never trust client-supplied values for these — the server derives them.
+  createdById                  String    @default("")
+  currentOwnerId               String    @default("")
   sku                          String
   payload                      Json
   createdAt                    DateTime  @default(now())
@@ -373,6 +377,7 @@ model ProductRecord {
   meetingNotes                 ProductMeetingNote[]
 
   @@unique([organizationId, workspaceId, sku])
+  @@index([organizationId, workspaceId, createdById])
   @@index([organizationId, updatedAt])
   @@index([organizationId, workspaceId, updatedAt])
   @@index([organizationId, workspaceId, source, updatedAt])

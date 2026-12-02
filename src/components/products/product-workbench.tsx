@@ -109,6 +109,10 @@ let productWorkbenchCache: ProductWorkbenchCache | null = null;
 let productWorkbenchCacheWorkspaceId: string | null = null;
 const productDetailCache = new Map<string, Product>();
 const productDetailInflight = new Map<string, Promise<Product>>();
+// Record-level edit authorization from the detail endpoint. Kept separate from
+// the Product cache so it never leaks into a save payload.
+type SkuEditPermission = { canEdit: boolean; reason?: string; message?: string };
+const skuEditPermissionCache = new Map<string, SkuEditPermission>();
 const productListResponseCache = new Map<string, { cachedAt: number; data: { products?: Array<Product | ProductListItem>; pagination?: { total?: number; pageCount?: number }; summary?: ProductListSummary; error?: string } }>();
 const productListInflight = new Map<string, Promise<{ products?: Array<Product | ProductListItem>; pagination?: { total?: number; pageCount?: number }; summary?: ProductListSummary; error?: string }>>();
 const productSummaryResponseCache = new Map<string, { cachedAt: number; data: { summary?: ProductListSummary; error?: string } }>();
@@ -352,6 +356,10 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
   const [allocatingSku, setAllocatingSku] = useState(false);
   const [detailReady, setDetailReady] = useState(true);
   const [detailError, setDetailError] = useState("");
+  // Record-level SKU edit permission (creator / owner / supervisor / current
+  // owner). Defaults to true; tightened once the authoritative detail loads.
+  const [activeCanEdit, setActiveCanEdit] = useState(true);
+  const [activeEditDenyReason, setActiveEditDenyReason] = useState("");
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [isTrialEditorOpen, setIsTrialEditorOpen] = useState(false);
   const [isActivityLogOpen, setIsActivityLogOpen] = useState(false);
@@ -860,6 +868,8 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
     // import/save from a previous form cannot leak into the new one.
     setImportedEditorDraft(null);
     setDetailError("");
+    setActiveCanEdit(true);
+    setActiveEditDenyReason("");
     setActiveProduct(null);
     setDetailReady(true);
     setAllocatingSku(true);
@@ -902,8 +912,13 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
         cache: "no-store",
         headers: { "x-workspace-id": workspaceId },
       });
-      const data = (await response.json()) as { product?: Product; error?: string };
+      const data = (await response.json()) as {
+        product?: Product;
+        permissions?: SkuEditPermission;
+        error?: string;
+      };
       if (!response.ok || !data.product) throw new Error(data.error || "商品详情读取失败");
+      if (data.permissions) skuEditPermissionCache.set(cacheKey, data.permissions);
       productDetailCache.set(cacheKey, data.product);
       return data.product;
     })();
@@ -932,6 +947,9 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
     const listProduct = productsRef.current.find((product) => product.sku.trim() === normalizedSku) ?? null;
 
     setProductsError("");
+    const cachedPermission = skuEditPermissionCache.get(fullCacheKey) ?? skuEditPermissionCache.get(textCacheKey);
+    setActiveCanEdit(cachedPermission?.canEdit ?? true);
+    setActiveEditDenyReason(cachedPermission && !cachedPermission.canEdit ? (cachedPermission.message ?? cachedPermission.reason ?? "") : "");
     setActiveProduct(cachedDetail ?? cachedTextDetail ?? listProduct);
     setDetailError("");
     setDetailReady(false);
@@ -980,6 +998,9 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
       if (requestId !== productDetailRequestSeq.current) {
         return;
       }
+      const permission = skuEditPermissionCache.get(getProductDetailCacheKeyWithMode(workspaceId, sku, true));
+      setActiveCanEdit(permission?.canEdit ?? true);
+      setActiveEditDenyReason(permission && !permission.canEdit ? (permission.message ?? permission.reason ?? "") : "");
       setActiveProduct(product);
       setDetailReady(true);
     } catch (error) {
@@ -1421,7 +1442,8 @@ function handleSaveTrialProduct(draft: TrialProductDraft) {
               creatorName={creatorName}
               creatorUserId={currentUserId}
               detailReady={detailReady}
-              canEdit={canEditProducts}
+              canEdit={canEditProducts && activeCanEdit}
+              editDenyReason={activeEditDenyReason}
               detailError={detailError}
               onRetryDetail={() => { if (activeProduct) void alignProductDetail(readCurrentWorkspaceId(), activeProduct.sku); }}
             opsOptions={opsOptions}
@@ -1451,6 +1473,7 @@ export function ProductEditor({
   creatorUserId,
   detailReady,
   canEdit,
+  editDenyReason = "",
   detailError = "",
   onRetryDetail,
   opsOptions,
@@ -1466,6 +1489,7 @@ export function ProductEditor({
   creatorUserId: string;
   detailReady: boolean;
   canEdit: boolean;
+  editDenyReason?: string;
   detailError?: string;
   onRetryDetail?: () => void;
   opsOptions: string[];
@@ -2215,7 +2239,7 @@ export function ProductEditor({
               取消
             </Button>
             <Button variant="ghost" size="sm" className={compactToolbarButtonClass} disabled={saving || attachmentsBusy || childEditorOpen} onClick={onClose}>暂时离开（保留草稿）</Button>
-            <Button size="sm" className={compactToolbarButtonClass} onClick={() => void handleSubmit()} disabled={!canEdit || committed || saving || !detailReady || !localDraft.checked || localDraft.candidates.length > 0 || Boolean(conflictDraft.current) || attachmentsBusy || childEditorOpen} title={!canEdit ? "没有商品编辑权限" : undefined}>
+            <Button size="sm" className={compactToolbarButtonClass} onClick={() => void handleSubmit()} disabled={!canEdit || committed || saving || !detailReady || !localDraft.checked || localDraft.candidates.length > 0 || Boolean(conflictDraft.current) || attachmentsBusy || childEditorOpen} title={!canEdit ? (editDenyReason || "没有商品编辑权限") : undefined}>
               {saving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
               {saving ? "保存中" : attachmentsBusy ? "附件上传中" : "保存"}
             </Button>

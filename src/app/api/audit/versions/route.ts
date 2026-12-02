@@ -23,6 +23,7 @@ import {
 } from "@/lib/products/product-record-repository";
 import { InvalidProductStatusError } from "@/lib/products/status-machine";
 import { saveProductAggregate } from "@/lib/products/product-aggregate-service";
+import { ProductWritePermissionError } from "@/lib/products/sku-permission";
 import type { Product } from "@/lib/products/types";
 import { workspaceScopeFromRequest } from "@/lib/workspace/scope";
 
@@ -178,6 +179,12 @@ export async function POST(request: Request) {
           allowStatusRollback: true,
           existingRecord,
           eventType: "product_restored",
+          skuPermission: {
+            actor: { id: user.id, role: user.role },
+            rolePermissions: await import("@/lib/accounts/role-permissions-server").then((module) =>
+              module.getOrganizationRolePermissions(user.organizationId),
+            ),
+          },
         });
         productOutboxEventId = saved.outboxEventId;
         projectionEventId = saved.projectionEventId;
@@ -352,6 +359,9 @@ export async function POST(request: Request) {
     }
     if (error instanceof InvalidProductStatusError) {
       return NextResponse.json({ error: error.message, code: "INVALID_PRODUCT_STATUS_TRANSITION" }, { status: 400 });
+    }
+    if (error instanceof ProductWritePermissionError) {
+      return NextResponse.json({ error: error.message }, { status: 403 });
     }
     const message = error instanceof Error ? error.message : "Failed to restore version.";
     return NextResponse.json({ error: message }, { status: 500 });

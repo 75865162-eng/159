@@ -29,6 +29,31 @@ export type ProductRecordUser = {
   name?: string;
 };
 
+/**
+ * Resolve display names (possibly a separated list) to account ids within an
+ * organization. Only exact, active-in-org name matches are returned. Used to
+ * maintain the currentOwnerId anchor for SKU permission checks.
+ */
+async function resolveOrganizationUserIdsByNames(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  names: string | undefined,
+): Promise<string[]> {
+  const parts = (names ?? "")
+    .split(/[、,，;；]/u)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return [];
+  const members = await tx.organizationMember.findMany({
+    where: {
+      organizationId,
+      user: { name: { in: Array.from(new Set(parts)) } },
+    },
+    select: { userId: true, user: { select: { name: true } } },
+  });
+  return members.map((member) => member.userId);
+}
+
 export class ProductRecordRevisionConflictError extends Error {
   constructor(public readonly currentRevision: number) {
     super("商品已被其他用户更新，请刷新后再保存。");
@@ -40,9 +65,14 @@ export function createProductRecordData(
   product: Product,
   user: ProductRecordUser,
   scope: ProductRecordScope,
+  ownershipAnchors?: { createdById: string; currentOwnerId: string },
 ) {
   return {
     userId: user.id,
+    // Immutable SKU ownership anchors. Never derived from client input here;
+    // the caller resolves them from the persisted record / org roster.
+    createdById: ownershipAnchors?.createdById ?? "",
+    currentOwnerId: ownershipAnchors?.currentOwnerId ?? "",
     accountId: scope.accountId,
     marketplace: scope.marketplace,
     payload: product as unknown as Prisma.InputJsonValue,
@@ -121,7 +151,25 @@ export async function saveProductRecord(
     revision: nextRevision,
     videoPlan: input.product.videoPlan ?? existingProduct?.videoPlan,
   };
-  const recordData = createProductRecordData(productToSave, input.user, input.scope);
+
+  // Resolve the immutable ownership anchors on the server. createdById is
+  // fixed at creation and preserved on every update; currentOwnerId tracks the
+  // current assignee by matching the (server-derived) current owner name
+  // against organization members. Client payload never supplies these ids.
+  // On update, preserve the stored value verbatim — never fall back to the
+  // current editor (that would let any editor claim ownership on legacy rows
+  // whose anchors have not been backfilled yet).
+  const createdById = existingRecord ? existingRecord.createdById : input.user.id;
+  const currentOwnerName = getProductRecordCurrentOwner(productToSave);
+  const currentOwnerId = await resolveOrganizationUserIdsByNames(
+    tx,
+    input.scope.organizationId,
+    currentOwnerName,
+  );
+  const recordData = createProductRecordData(productToSave, input.user, input.scope, {
+    createdById,
+    currentOwnerId: currentOwnerId.join("、"),
+  });
 
   if (existingRecord) {
     const updated = await tx.productRecord.updateMany({

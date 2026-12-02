@@ -15,6 +15,7 @@ import {
 import { productRecordPayloadToProduct } from "@/lib/products/product-projection";
 import { InvalidProductStatusError } from "@/lib/products/status-machine";
 import { saveProductAggregate } from "@/lib/products/product-aggregate-service";
+import { ProductWritePermissionError } from "@/lib/products/sku-permission";
 
 export const runtime = "nodejs";
 
@@ -93,6 +94,12 @@ export async function PUT(request: Request, { params }: { params: Promise<{ sku:
         scope: { ...scope, organizationId: user.organizationId },
         expectedRevision: body.revision,
         existingRecord: record,
+        skuPermission: {
+          actor: { id: user.id, role: user.role },
+          rolePermissions: await import("@/lib/accounts/role-permissions-server").then((module) =>
+            module.getOrganizationRolePermissions(user.organizationId),
+          ),
+        },
       });
 
       return {
@@ -126,6 +133,9 @@ export async function PUT(request: Request, { params }: { params: Promise<{ sku:
     }
     if (error instanceof InvalidProductStatusError) {
       return NextResponse.json({ error: error.message, code: "INVALID_PRODUCT_STATUS_TRANSITION" }, { status: 400 });
+    }
+    if (error instanceof ProductWritePermissionError) {
+      return NextResponse.json({ error: error.message }, { status: 403 });
     }
     const message = error instanceof Error ? error.message : "Failed to save product video plan.";
     return NextResponse.json({ error: message }, { status: 500 });

@@ -31,6 +31,7 @@ import { enqueueProductOutboxEvent } from "@/lib/queue";
 import { ProductRecordRevisionConflictError } from "@/lib/products/product-record-repository";
 import { InvalidProductStatusError } from "@/lib/products/status-machine";
 import { saveProductAggregate } from "@/lib/products/product-aggregate-service";
+import { ProductWritePermissionError } from "@/lib/products/sku-permission";
 
 export const runtime = "nodejs";
 
@@ -76,13 +77,6 @@ function normalizeProduct(product: Product): Product {
 
 function requiresConclusionExcel(product: Product) {
   return product.status === "canceled" || product.status === "listed";
-}
-
-class ProductWritePermissionError extends Error {
-  constructor(action: "create" | "edit") {
-    super(action === "create" ? "当前账号没有新增商品的权限。" : "当前账号没有编辑该商品的权限。");
-    this.name = "ProductWritePermissionError";
-  }
 }
 
 function clampPageSize(value: string | null) {
@@ -587,7 +581,7 @@ export async function getProductsResponse(
             LIMIT 1
           ) image_asset ON true
           ${listWhereSql}
-          ORDER BY COALESCE(s."createdAt", r."createdAt") DESC, COALESCE(s."sku", r."sku") ASC
+          ORDER BY COALESCE(s."sku", r."sku") DESC, COALESCE(s."createdAt", r."createdAt") DESC
           OFFSET ${listOffset}
           LIMIT ${pageSize}
         `),
@@ -732,6 +726,9 @@ export async function POST(request: Request) {
     }
     const canEditProducts = editPermission.ok;
     const canCreateProducts = createPermission.ok;
+    const rolePermissions = await import("@/lib/accounts/role-permissions-server").then((module) =>
+      module.getOrganizationRolePermissions(user.organizationId),
+    );
 
     let body: { product?: unknown; workspaceId?: unknown; accountId?: unknown; marketplace?: unknown };
     try {
@@ -800,6 +797,7 @@ export async function POST(request: Request) {
         scope: { ...scope, organizationId: user.organizationId },
         expectedRevision: requestedRevision,
         existingRecord,
+        skuPermission: { actor: { id: user.id, role: user.role }, rolePermissions },
       });
       // A freshly created product consumes its server-allocated SKU slot.
       // Releasing inside the save transaction keeps allocation -> persist atomic

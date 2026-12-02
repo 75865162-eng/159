@@ -9,8 +9,19 @@ import {
 } from "@/lib/products/product-record-repository";
 import { stampProductAuditIdentity } from "@/lib/products/audit-identity";
 import { getProductWorkflowStage } from "@/lib/products/workflow";
+import type { RolePermissionMap } from "@/lib/accounts/permissions";
+import {
+  canEditSku,
+  ProductWritePermissionError,
+  SKU_EDIT_DENY_MESSAGE,
+} from "@/lib/products/sku-permission";
 
 type ProductRecord = Awaited<ReturnType<typeof findProductRecordBySku>>;
+
+export type SkuWritePermissionContext = {
+  actor: { id: string; role: string | null | undefined };
+  rolePermissions: RolePermissionMap | null | undefined;
+};
 
 export async function saveProductAggregate(
   tx: Prisma.TransactionClient,
@@ -23,12 +34,34 @@ export async function saveProductAggregate(
     existingRecord?: ProductRecord | null;
     bindAttachments?: boolean;
     eventType?: "product_saved" | "product_restored";
+    /**
+     * Record-level SKU ownership check. Only HTTP user entrypoints pass this;
+     * trusted system scripts omit it and keep their existing behavior. When
+     * present, editing an existing SKU is denied unless the actor is the
+     * creator, a super admin, a supervisor, or the current owner.
+     */
+    skuPermission?: SkuWritePermissionContext;
   },
 ) {
   const existingRecord =
     input.existingRecord === undefined
       ? await findProductRecordBySku(tx, input.scope, input.product.sku)
       : input.existingRecord;
+
+  if (existingRecord && input.skuPermission) {
+    const decision = canEditSku(
+      input.skuPermission.actor,
+      input.skuPermission.rolePermissions,
+      {
+        createdById: existingRecord.createdById,
+        currentOwnerId: existingRecord.currentOwnerId,
+      },
+    );
+    if (!decision.canEdit) {
+      throw new ProductWritePermissionError("edit", SKU_EDIT_DENY_MESSAGE[decision.reason]);
+    }
+  }
+
   const existingProduct = existingRecord?.payload as Partial<Product> | undefined;
   const productToSave = stampProductAuditIdentity({
     product: input.product,
