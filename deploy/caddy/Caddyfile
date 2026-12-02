@@ -1,4 +1,13 @@
+# 本项目不使用 Next.js Server Actions。外部扫描器会发送畸形
+# Next-Action 头（如 "x"），在应用层产生 "Server Reference ID did not
+# match the expected format" 噪声日志。在边缘直接拦截，不转发到应用。
+(http_block_next_action) {
+	@blockNextAction header Next-Action *
+	respond @blockNextAction 404
+}
+
 http://159.75.203.221, http://159-75-203-221.sslip.io {
+	import http_block_next_action
 	encode zstd gzip
 
 	reverse_proxy 127.0.0.1:3000 {
@@ -8,6 +17,7 @@ http://159.75.203.221, http://159-75-203-221.sslip.io {
 }
 
 https://159.75.203.221, https://159-75-203-221.sslip.io {
+	import http_block_next_action
 	tls internal
 	encode zstd gzip
 
