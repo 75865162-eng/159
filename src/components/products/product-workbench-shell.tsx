@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
 import { History, ImagePlus, LoaderCircle, RotateCcw, Search, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,53 @@ import {
 } from "@/lib/products/workflow";
 import { type ProductFilters } from "./product-workbench-model";
 import { LabeledInput } from "./product-workbench-fields";
+
+type ProductTableColumn = { label: string; width: number; alignRight?: boolean };
+
+// Column widths are kept in one place so <colgroup>, the header resize handles and
+// the persisted overrides always refer to the same columns. Defaults match the
+// original 1734px table layout so nothing changes until the user drags a divider.
+const PRODUCT_TABLE_COLUMNS: ProductTableColumn[] = [
+  { label: "图片", width: 84 },
+  { label: "SKU", width: 96 },
+  { label: "品名", width: 160 },
+  { label: "ASIN", width: 112 },
+  { label: "采购价格", width: 92 },
+  { label: "主状态", width: 104 },
+  { label: "当前负责人", width: 96 },
+  { label: "运营", width: 84 },
+  { label: "美工", width: 84 },
+  { label: "供应商名称", width: 140 },
+  { label: "规格", width: 130 },
+  { label: "创建日期", width: 160 },
+  { label: "选品关键词", width: 180 },
+  { label: "备注", width: 140 },
+  { label: "版本", width: 72, alignRight: true },
+];
+
+const PRODUCT_TABLE_WIDTHS_STORAGE_KEY = "amazon_bulk_ad_product_table_column_widths";
+const MIN_COLUMN_WIDTH = 48;
+const MAX_COLUMN_WIDTH = 640;
+
+function defaultProductTableColumnWidths(): number[] {
+  return PRODUCT_TABLE_COLUMNS.map((column) => column.width);
+}
+
+function loadStoredProductTableColumnWidths(): number[] | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(PRODUCT_TABLE_WIDTHS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length !== PRODUCT_TABLE_COLUMNS.length) return null;
+    const valid = parsed.every(
+      (width) => typeof width === "number" && Number.isFinite(width) && width >= MIN_COLUMN_WIDTH && width <= MAX_COLUMN_WIDTH,
+    );
+    return valid ? (parsed as number[]) : null;
+  } catch {
+    return null;
+  }
+}
 
 function formatProductCreatedAtDisplay(value?: string): string | { dateText: string; timeText: string } {
   if (!value) return "--";
@@ -222,6 +269,67 @@ export function ProductTable({
   });
   const visibleProducts = products.slice(virtualRows.startIndex, virtualRows.endIndex);
 
+  // Column widths are a browser-local preference: defaults are applied first, then
+  // any widths saved by this browser are restored. Nothing is written to the server.
+  const [columnWidths, setColumnWidths] = useState<number[]>(defaultProductTableColumnWidths);
+  const [resizingIndex, setResizingIndex] = useState<number | null>(null);
+  const resizeDragRef = useRef<{ pointerId: number; index: number; startX: number; startWidth: number } | null>(null);
+
+  useEffect(() => {
+    const stored = loadStoredProductTableColumnWidths();
+    if (stored) setColumnWidths(stored);
+  }, []);
+
+  function handleResizePointerDown(index: number) {
+    return (event: ReactPointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      resizeDragRef.current = {
+        pointerId: event.pointerId,
+        index,
+        startX: event.clientX,
+        startWidth: columnWidths[index],
+      };
+      setResizingIndex(index);
+    };
+  }
+
+  function handleResizePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = resizeDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    const delta = event.clientX - drag.startX;
+    setColumnWidths((previous) => {
+      const next = [...previous];
+      const width = Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, drag.startWidth + delta));
+      if (next[drag.index] === width) return previous;
+      next[drag.index] = width;
+      return next;
+    });
+  }
+
+  function handleResizePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = resizeDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    resizeDragRef.current = null;
+    setResizingIndex(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setColumnWidths((previous) => {
+      try {
+        window.localStorage.setItem(PRODUCT_TABLE_WIDTHS_STORAGE_KEY, JSON.stringify(previous));
+      } catch {
+        // Storage may be unavailable (private mode/quota); in-memory widths still apply.
+      }
+      return previous;
+    });
+  }
+
+  const tableWidth = columnWidths.reduce((total, width) => total + width, 0);
+
   return (
     <div className="min-w-0 overflow-hidden rounded-lg border border-border bg-white">
       <div className="flex items-center justify-between border-b border-border px-4 py-3">
@@ -237,41 +345,34 @@ export function ProductTable({
         <span className="text-xs font-semibold text-muted">共 {totalCount.toLocaleString("zh-CN")} 个商品</span>
       </div>
       <div ref={virtualRows.containerRef} className="thin-scrollbar max-h-[min(68vh,720px)] overflow-auto">
-        <table className="w-[1734px] table-fixed text-left text-sm [&_th]:overflow-hidden [&_tbody_td]:h-[61px] [&_tbody_td]:max-h-[61px] [&_tbody_td]:py-0 [&_tbody_td]:overflow-hidden [&_tbody_td]:align-middle [&_tbody_tr]:h-[61px] [&_tbody_tr]:max-h-[61px]">
+        <table className="table-fixed text-left text-sm [&_th]:overflow-hidden [&_tbody_td]:h-[61px] [&_tbody_td]:max-h-[61px] [&_tbody_td]:py-0 [&_tbody_td]:overflow-hidden [&_tbody_td]:align-middle [&_tbody_tr]:h-[61px] [&_tbody_tr]:max-h-[61px]" style={{ width: tableWidth }}>
           <colgroup>
-            <col className="w-[84px]" />
-            <col className="w-[96px]" />
-            <col className="w-[160px]" />
-            <col className="w-[112px]" />
-            <col className="w-[92px]" />
-            <col className="w-[104px]" />
-            <col className="w-[96px]" />
-            <col className="w-[84px]" />
-            <col className="w-[84px]" />
-            <col className="w-[140px]" />
-            <col className="w-[130px]" />
-            <col className="w-[160px]" />
-            <col className="w-[180px]" />
-            <col className="w-[140px]" />
-            <col className="w-[72px]" />
+            {columnWidths.map((width, index) => (
+              <col key={PRODUCT_TABLE_COLUMNS[index].label} style={{ width }} />
+            ))}
           </colgroup>
           <thead className="sticky top-0 z-10 bg-surface-muted text-xs text-muted">
             <tr>
-              <th className="px-3 py-3">图片</th>
-              <th className="px-3 py-3">SKU</th>
-              <th className="px-3 py-3">品名</th>
-              <th className="px-3 py-3">ASIN</th>
-              <th className="px-3 py-3">采购价格</th>
-              <th className="px-3 py-3">主状态</th>
-              <th className="px-3 py-3">当前负责人</th>
-              <th className="px-3 py-3">运营</th>
-              <th className="px-3 py-3">美工</th>
-              <th className="px-3 py-3">供应商名称</th>
-              <th className="px-3 py-3">规格</th>
-              <th className="px-3 py-3">创建日期</th>
-              <th className="px-3 py-3">选品关键词</th>
-              <th className="px-3 py-3">备注</th>
-              <th className="px-3 py-3 text-right">版本</th>
+              {PRODUCT_TABLE_COLUMNS.map((column, index) => (
+                <th key={column.label} className={`relative px-3 py-3${column.alignRight ? " text-right" : ""}`}>
+                  {column.label}
+                  {index < PRODUCT_TABLE_COLUMNS.length - 1 ? (
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={`调整${column.label}列宽`}
+                      title={`拖动调整「${column.label}」列宽`}
+                      onPointerDown={handleResizePointerDown(index)}
+                      onPointerMove={handleResizePointerMove}
+                      onPointerUp={handleResizePointerUp}
+                      onPointerCancel={handleResizePointerUp}
+                      className={`absolute right-0 top-0 z-20 h-full w-[6px] cursor-col-resize touch-none select-none border-r border-border/70 transition-colors ${
+                        resizingIndex === index ? "bg-brand/60" : "bg-transparent hover:bg-brand/40"
+                      }`}
+                    />
+                  ) : null}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
