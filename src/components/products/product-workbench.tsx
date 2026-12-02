@@ -34,7 +34,7 @@ import {
 } from "@/lib/products/workflow";
 import { isOperationsProgressComplete } from "@/lib/products/operations-progress";
 import { getProductAssetDownloadUrl, isPlaceholderProductImageAssetId } from "@/lib/products/image-assets";
-import { getProductImageUrls, prefetchProductDetailImages, warmVisibleProductDetailImages } from "@/lib/products/signed-image-urls";
+import { getProductImageUrls, prewarmDetailImages } from "@/lib/products/signed-image-urls";
 import { toLightweightProduct } from "@/lib/products/lightweight-product";
 import { PRODUCT_ATTACHMENT_MAX_BYTES, productAttachmentSizeError } from "@/lib/products/file-assets";
 import { appendCurrentWorkspaceScope } from "@/lib/products/image-assets";
@@ -428,20 +428,11 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
     productsRef.current = products;
   }, [products]);
 
-  // Idle-time background warm of detail images: the list already carries each
-  // SKU's primary imageFileId, which is the exact fileId the detail panel
-  // requests. Pre-fetching it into the browser cache makes every later SKU
-  // open instant, while staying off the critical path of the list render.
-  useEffect(() => {
-    if (productsLoading || products.length === 0) return;
-    const fileIds = products.map((product) => product.imageFileId);
-    if (!fileIds.some((id) => Boolean(id?.trim()))) return;
-
-    const cancel = scheduleNonCriticalTask(() => {
-      void prefetchProductDetailImages(fileIds);
-    });
-    return cancel;
-  }, [products, productsLoading]);
+  // List rows load their 160px thumbnails natively as they scroll into view
+  // (ProductListThumbnail + browser lazy loading). Large 300-700KB detail
+  // images are intentionally NOT warmed here: doing so downloaded a full page
+  // of large images and issued many URL-signing requests. Large images are
+  // warmed only after the user opens a SKU's detail panel (see the editor).
 
   useEffect(() => {
     filtersRef.current = filters;
@@ -950,11 +941,6 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
     void loadProductDetail(workspaceId, sku.trim()).catch(() => undefined);
   }, [loadProductDetail]);
 
-  // Rows scrolled into view warm their detail image ahead of the idle batch.
-  const warmVisibleImage = useCallback((fileId: string) => {
-    warmVisibleProductDetailImages([fileId]);
-  }, []);
-
   async function openProduct(sku: string) {
     setImportedEditorDraft(null);
     setReservedNewSku("");
@@ -1420,7 +1406,6 @@ function handleSaveTrialProduct(draft: TrialProductDraft) {
               onOpenProduct={(sku) => void openProduct(sku)}
               onOpenHistory={setVersionProduct}
               onPrefetchProduct={prefetchProduct}
-              onWarmVisibleImage={warmVisibleImage}
             />
             <Pagination
               page={page}
@@ -1483,6 +1468,41 @@ function handleSaveTrialProduct(draft: TrialProductDraft) {
       </div>
     </>
   );
+}
+
+// Collect every detail-image fileId for a SKU so the whole detail can be
+// signed in one request and warmed at once when it opens (see prewarmDetailImages).
+function collectDetailImageFileIds(product: Product | null): string[] {
+  const ids = new Set<string>();
+  if (!product) return [];
+  const add = (value?: string) => {
+    const id = value?.trim();
+    if (id && !isPlaceholderProductImageAssetId(id)) ids.add(id);
+  };
+  const addAsset = (asset?: ProductImageAsset | null) => {
+    if (!asset) return;
+    add(asset.id);
+    add(asset.thumbFileId);
+    add(asset.previewFileId);
+  };
+
+  add(product.imageFileId);
+  (product.imageAssets ?? []).forEach(addAsset);
+  const withWorkbook = product as Product & { workbookDetail?: {
+    competitors?: Array<{ hotVariantImageAsset?: ProductImageAsset; noteImageAsset?: ProductImageAsset }>;
+    remarkImageAssets?: ProductImageAsset[];
+    patentInformation?: { imageAssets?: ProductImageAsset[] };
+  } };
+  const workbook = withWorkbook.workbookDetail;
+  if (workbook) {
+    (workbook.competitors ?? []).forEach((row) => {
+      addAsset(row.hotVariantImageAsset);
+      addAsset(row.noteImageAsset);
+    });
+    (workbook.remarkImageAssets ?? []).forEach(addAsset);
+    (workbook.patentInformation?.imageAssets ?? []).forEach(addAsset);
+  }
+  return [...ids];
 }
 
 export function ProductEditor({
@@ -1603,6 +1623,16 @@ export function ProductEditor({
   useEffect(() => {
     nextSkuRef.current = nextSku;
   }, [nextSku]);
+
+  // Once the full detail is loaded, sign and warm every image of this SKU in
+  // one batch. This keeps the list light (no large-image downloads there) and
+  // makes the editor preview / "view large image" open instantly.
+  useEffect(() => {
+    if (!showHeavyDetail || !detailReady || !product) return;
+    const fileIds = collectDetailImageFileIds(product);
+    if (!fileIds.length) return;
+    prewarmDetailImages(fileIds);
+  }, [showHeavyDetail, detailReady, product]);
 
   useEffect(() => {
     const productKey = product?.id || product?.sku || "";

@@ -100,113 +100,78 @@ function queueProductImageUrlRefresh(fileIds: string[]) {
   });
 }
 
-// IDs whose detail image has already been warmed in this browser session.
-// Keyed by scope so a workspace/account switch can warm again under the new scope.
+// Detail images (the 300-700KB originals shown in the editor preview) are
+// warmed only AFTER the user opens a SKU. Warming them from the list caused a
+// full page of large downloads plus many URL-signing requests. When a detail
+// opens we sign every fileId in ONE request (populating urlCache so the image
+// components don't sign individually) and then fill the browser HTTP cache
+// with a small, concurrency-limited batch. Immutable URLs keep the bytes for
+// later opens, so clicking "view large image" is instant.
 const warmedDetailImages = new Set<string>();
 // Keep Image objects alive until they settle; otherwise GC can drop the
-// onload/onerror callback and stall the batch's Promise.all.
+// onload/onerror callback and stall a batch.
 const prefetchImageRefs = new Set<HTMLImageElement>();
+const PREWARM_CONCURRENCY = 4;
 
-// Detail images are warmed through one shared, concurrency-limited queue. A
-// full page of SKUs therefore never turns into dozens of simultaneous R2
-// downloads; only a small number are in flight at once. Tasks queued by
-// scrolling (visible) jump ahead of background batch work.
-const PREFETCH_CONCURRENCY = 4;
-type WarmTask = { fileId: string; scopeKey: string; visible: boolean };
-const warmQueue: WarmTask[] = [];
-let activeWarms = 0;
-
-// Reuse a still-valid signed URL. Batching the refresh through the shared queue
-// collapses a burst of concurrent warms into a single API/DB round trip.
-async function getWarmImageUrl(fileId: string, scopeKey: string) {
-  const cached = urlCache.get(fileId);
-  if (cached && cached.scopeKey === scopeKey && cached.expiresAt > Date.now() + refreshSkewMs) {
-    return cached.url;
-  }
-  const urls = await queueProductImageUrlRefresh([fileId]);
-  return urls.get(fileId);
+async function loadImageIntoCache(url: string): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const image = new window.Image();
+    const settle = () => {
+      prefetchImageRefs.delete(image);
+      resolve();
+    };
+    image.onload = settle;
+    image.onerror = settle;
+    prefetchImageRefs.add(image);
+    image.src = url;
+  });
 }
 
-async function warmOneImage(fileId: string, scopeKey: string): Promise<void> {
-  const key = `${scopeKey}::${fileId}`;
-  if (warmedDetailImages.has(key)) return;
-  warmedDetailImages.add(key); // reserve before awaiting so concurrent passes don't duplicate
-  try {
-    const url = await getWarmImageUrl(fileId, scopeKey);
-    if (!url) return;
-    // Setting src issues a real request that fills the browser HTTP cache;
-    // the immutable header keeps it for every later SKU open.
-    await new Promise<void>((resolve) => {
-      const image = new window.Image();
-      const settle = () => {
-        prefetchImageRefs.delete(image);
-        resolve();
-      };
-      image.onload = settle;
-      image.onerror = settle;
-      prefetchImageRefs.add(image);
-      image.src = url;
-    });
-  } catch {
-    warmedDetailImages.delete(key); // release so a later idle pass can retry
-  }
-}
-
-function drainWarmQueue() {
-  while (activeWarms < PREFETCH_CONCURRENCY && warmQueue.length) {
-    // Visible tasks jump the queue so scrolling always warms the image the
-    // user is about to open ahead of background batch work.
-    let pick = 0;
-    for (let i = 1; i < warmQueue.length; i += 1) {
-      if (warmQueue[i].visible && !warmQueue[pick].visible) {
-        pick = i;
-        break;
-      }
-    }
-    const [task] = warmQueue.splice(pick, 1);
-    activeWarms += 1;
-    void warmOneImage(task.fileId, task.scopeKey).finally(() => {
-      activeWarms -= 1;
-      drainWarmQueue();
-    });
-  }
-}
-
-function enqueueDetailImageWarm(fileIds: Array<string | undefined>, visible: boolean) {
+/**
+ * Sign and warm all of a SKU's detail images in one shot. Called once when the
+ * detail panel finishes loading. Best-effort: failures release their key so a
+ * later open can retry.
+ */
+export function prewarmDetailImages(fileIds: Array<string | undefined>): void {
   if (typeof window === "undefined") return;
   const scopeKey = JSON.stringify(getScopeHeaders());
-  for (const raw of fileIds) {
-    const fileId = raw?.trim();
-    if (!fileId) continue;
-    const key = `${scopeKey}::${fileId}`;
-    if (warmedDetailImages.has(key)) continue; // already downloading or done
-    const queued = warmQueue.find((task) => task.scopeKey === scopeKey && task.fileId === fileId);
-    if (queued) {
-      // A row just scrolled into view: upgrade its queued background task so
-      // it jumps ahead of the rest of the page's idle batch.
-      if (visible) queued.visible = true;
-      continue;
+  const ids = [...new Set(fileIds.map((id) => id?.trim()).filter((id): id is string => Boolean(id)))];
+  const fresh = ids.filter((id) => {
+    const cached = urlCache.get(id);
+    const alreadyWarm = warmedDetailImages.has(`${scopeKey}::${id}`);
+    return !alreadyWarm && !(cached && cached.scopeKey === scopeKey && cached.expiresAt > Date.now() + refreshSkewMs);
+  });
+  if (!fresh.length) return;
+
+  // Reserve every id before awaiting so overlapping opens never duplicate work.
+  fresh.forEach((id) => warmedDetailImages.add(`${scopeKey}::${id}`));
+
+  // One signing request for the whole SKU; this also fills urlCache so the
+  // mounted image components reuse the URL instead of signing one-by-one.
+  void refreshProductImageUrls(fresh).then(async (urls) => {
+    const queue = [...urls.values()];
+    const failures: string[] = [];
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < queue.length) {
+        const url = queue[cursor++];
+        try {
+          await loadImageIntoCache(url);
+        } catch {
+          failures.push(url);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PREWARM_CONCURRENCY, queue.length) }, worker));
+    if (failures.length) {
+      // Release failed ids so a later open can retry them.
+      for (const [id, url] of urls) {
+        if (failures.includes(url)) warmedDetailImages.delete(`${scopeKey}::${id}`);
+      }
     }
-    warmQueue.push({ fileId, scopeKey, visible });
-  }
-  drainWarmQueue();
-}
-
-/**
- * Warm detail images for SKUs that just scrolled into view. These tasks are
- * high priority and jump ahead of any background batch work.
- */
-export function warmVisibleProductDetailImages(fileIds: Array<string | undefined>): void {
-  enqueueDetailImageWarm(fileIds, true);
-}
-
-/**
- * Best-effort background warm of a page's detail images. Callers should run
- * this during idle time, after the visible page has fully rendered. Priority
- * tasks queued by scrolling always take precedence over this work.
- */
-export function prefetchProductDetailImages(fileIds: Array<string | undefined>): void {
-  enqueueDetailImageWarm(fileIds, false);
+  }).catch(() => {
+    fresh.forEach((id) => warmedDetailImages.delete(`${scopeKey}::${id}`));
+  });
 }
 
 export function useProductImageUrls(fileIds: Array<string | undefined>) {

@@ -253,7 +253,6 @@ export function ProductTable({
   onOpenProduct,
   onOpenHistory,
   onPrefetchProduct,
-  onWarmVisibleImage,
 }: {
   products: Product[];
   totalCount: number;
@@ -261,7 +260,6 @@ export function ProductTable({
   onOpenProduct: (sku: string) => void;
   onOpenHistory: (product: Product) => void;
   onPrefetchProduct?: (sku: string) => void;
-  onWarmVisibleImage?: (fileId: string) => void;
 }) {
   const virtualRows = useVirtualRows<HTMLDivElement>({
     itemCount: products.length,
@@ -270,39 +268,6 @@ export function ProductTable({
     enabled: products.length > 0,
   });
   const visibleProducts = products.slice(virtualRows.startIndex, virtualRows.endIndex);
-
-  // Warm the detail image of rows that actually scroll into view, with a
-  // 300px look-ahead. Virtualized rows are observed as they mount; the shared
-  // warm queue de-duplicates, so repeated observations never re-download.
-  const imageObserverRef = useRef<IntersectionObserver | null>(null);
-  const warmCallbackRef = useRef(onWarmVisibleImage);
-  warmCallbackRef.current = onWarmVisibleImage;
-  useEffect(() => {
-    if (typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        observer.unobserve(entry.target);
-        const fileId = (entry.target as HTMLElement).dataset.warmFileId;
-        if (fileId) warmCallbackRef.current?.(fileId);
-      }
-    }, { root: virtualRows.containerRef.current, rootMargin: "300px 0px" });
-    imageObserverRef.current = observer;
-    return () => {
-      observer.disconnect();
-      imageObserverRef.current = null;
-    };
-  }, [virtualRows.containerRef]);
-
-  const visibleWarmKey = visibleProducts.map((product) => product.imageFileId || "").join("|");
-  useEffect(() => {
-    const observer = imageObserverRef.current;
-    const root = virtualRows.containerRef.current;
-    if (!observer || !root) return;
-    root.querySelectorAll<HTMLElement>("tr[data-warm-file-id]").forEach((row) => {
-      if (row.dataset.warmFileId) observer.observe(row);
-    });
-  }, [visibleWarmKey, virtualRows.containerRef]);
 
   // Column widths are a browser-local preference: defaults are applied first, then
   // any widths saved by this browser are restored. Nothing is written to the server.
@@ -428,7 +393,6 @@ export function ProductTable({
                   return (
                     <tr
                       key={product.id}
-                      data-warm-file-id={product.imageFileId || undefined}
                       className="border-t border-border/70 align-middle hover:bg-surface-muted/60"
                     >
                       <td className="px-3">
