@@ -106,49 +106,107 @@ const warmedDetailImages = new Set<string>();
 // Keep Image objects alive until they settle; otherwise GC can drop the
 // onload/onerror callback and stall the batch's Promise.all.
 const prefetchImageRefs = new Set<HTMLImageElement>();
-const PREFETCH_BATCH_SIZE = 50;
+
+// Detail images are warmed through one shared, concurrency-limited queue. A
+// full page of SKUs therefore never turns into dozens of simultaneous R2
+// downloads; only a small number are in flight at once. Tasks queued by
+// scrolling (visible) jump ahead of background batch work.
+const PREFETCH_CONCURRENCY = 4;
+type WarmTask = { fileId: string; scopeKey: string; visible: boolean };
+const warmQueue: WarmTask[] = [];
+let activeWarms = 0;
+
+// Reuse a still-valid signed URL. Batching the refresh through the shared queue
+// collapses a burst of concurrent warms into a single API/DB round trip.
+async function getWarmImageUrl(fileId: string, scopeKey: string) {
+  const cached = urlCache.get(fileId);
+  if (cached && cached.scopeKey === scopeKey && cached.expiresAt > Date.now() + refreshSkewMs) {
+    return cached.url;
+  }
+  const urls = await queueProductImageUrlRefresh([fileId]);
+  return urls.get(fileId);
+}
+
+async function warmOneImage(fileId: string, scopeKey: string): Promise<void> {
+  const key = `${scopeKey}::${fileId}`;
+  if (warmedDetailImages.has(key)) return;
+  warmedDetailImages.add(key); // reserve before awaiting so concurrent passes don't duplicate
+  try {
+    const url = await getWarmImageUrl(fileId, scopeKey);
+    if (!url) return;
+    // Setting src issues a real request that fills the browser HTTP cache;
+    // the immutable header keeps it for every later SKU open.
+    await new Promise<void>((resolve) => {
+      const image = new window.Image();
+      const settle = () => {
+        prefetchImageRefs.delete(image);
+        resolve();
+      };
+      image.onload = settle;
+      image.onerror = settle;
+      prefetchImageRefs.add(image);
+      image.src = url;
+    });
+  } catch {
+    warmedDetailImages.delete(key); // release so a later idle pass can retry
+  }
+}
+
+function drainWarmQueue() {
+  while (activeWarms < PREFETCH_CONCURRENCY && warmQueue.length) {
+    // Visible tasks jump the queue so scrolling always warms the image the
+    // user is about to open ahead of background batch work.
+    let pick = 0;
+    for (let i = 1; i < warmQueue.length; i += 1) {
+      if (warmQueue[i].visible && !warmQueue[pick].visible) {
+        pick = i;
+        break;
+      }
+    }
+    const [task] = warmQueue.splice(pick, 1);
+    activeWarms += 1;
+    void warmOneImage(task.fileId, task.scopeKey).finally(() => {
+      activeWarms -= 1;
+      drainWarmQueue();
+    });
+  }
+}
+
+function enqueueDetailImageWarm(fileIds: Array<string | undefined>, visible: boolean) {
+  if (typeof window === "undefined") return;
+  const scopeKey = JSON.stringify(getScopeHeaders());
+  for (const raw of fileIds) {
+    const fileId = raw?.trim();
+    if (!fileId) continue;
+    const key = `${scopeKey}::${fileId}`;
+    if (warmedDetailImages.has(key)) continue; // already downloading or done
+    const queued = warmQueue.find((task) => task.scopeKey === scopeKey && task.fileId === fileId);
+    if (queued) {
+      // A row just scrolled into view: upgrade its queued background task so
+      // it jumps ahead of the rest of the page's idle batch.
+      if (visible) queued.visible = true;
+      continue;
+    }
+    warmQueue.push({ fileId, scopeKey, visible });
+  }
+  drainWarmQueue();
+}
 
 /**
- * Warm the browser HTTP cache for product detail images in the background.
- *
- * Detail images are served from stable, immutable URLs (see image-url-access),
- * so once an image has been fetched here, opening that SKU later reuses the
- * cached bytes instead of hitting the server again. This is intentionally
- * best-effort and low-priority: callers should schedule it during idle time.
+ * Warm detail images for SKUs that just scrolled into view. These tasks are
+ * high priority and jump ahead of any background batch work.
  */
-export async function prefetchProductDetailImages(fileIds: Array<string | undefined>): Promise<void> {
-  if (typeof window === "undefined") return;
+export function warmVisibleProductDetailImages(fileIds: Array<string | undefined>): void {
+  enqueueDetailImageWarm(fileIds, true);
+}
 
-  const scopeKey = JSON.stringify(getScopeHeaders());
-  const ids = [...new Set(fileIds.map((id) => id?.trim()).filter((id): id is string => Boolean(id)))];
-  const fresh = ids.filter((id) => !warmedDetailImages.has(`${scopeKey}::${id}`));
-  if (!fresh.length) return;
-
-  // Reserve before awaiting so concurrent product loads don't duplicate work.
-  fresh.forEach((id) => warmedDetailImages.add(`${scopeKey}::${id}`));
-
-  try {
-    for (let start = 0; start < fresh.length; start += PREFETCH_BATCH_SIZE) {
-      const batch = fresh.slice(start, start + PREFETCH_BATCH_SIZE);
-      const urls = await getProductImageUrls(batch);
-      // Creating an Image and setting src issues a real request that populates
-      // the browser HTTP cache; the immutable header keeps it for subsequent opens.
-      await Promise.all([...urls.values()].map((url) => new Promise<void>((resolve) => {
-        const image = new window.Image();
-        const settle = () => {
-          prefetchImageRefs.delete(image);
-          resolve();
-        };
-        image.onload = settle;
-        image.onerror = settle;
-        prefetchImageRefs.add(image);
-        image.src = url;
-      })));
-    }
-  } catch {
-    // Best-effort: release reservations so a later idle pass can retry.
-    fresh.forEach((id) => warmedDetailImages.delete(`${scopeKey}::${id}`));
-  }
+/**
+ * Best-effort background warm of a page's detail images. Callers should run
+ * this during idle time, after the visible page has fully rendered. Priority
+ * tasks queued by scrolling always take precedence over this work.
+ */
+export function prefetchProductDetailImages(fileIds: Array<string | undefined>): void {
+  enqueueDetailImageWarm(fileIds, false);
 }
 
 export function useProductImageUrls(fileIds: Array<string | undefined>) {

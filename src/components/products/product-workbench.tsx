@@ -34,7 +34,7 @@ import {
 } from "@/lib/products/workflow";
 import { isOperationsProgressComplete } from "@/lib/products/operations-progress";
 import { getProductAssetDownloadUrl, isPlaceholderProductImageAssetId } from "@/lib/products/image-assets";
-import { getProductImageUrls, prefetchProductDetailImages } from "@/lib/products/signed-image-urls";
+import { getProductImageUrls, prefetchProductDetailImages, warmVisibleProductDetailImages } from "@/lib/products/signed-image-urls";
 import { toLightweightProduct } from "@/lib/products/lightweight-product";
 import { PRODUCT_ATTACHMENT_MAX_BYTES, productAttachmentSizeError } from "@/lib/products/file-assets";
 import { appendCurrentWorkspaceScope } from "@/lib/products/image-assets";
@@ -950,6 +950,11 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
     void loadProductDetail(workspaceId, sku.trim()).catch(() => undefined);
   }, [loadProductDetail]);
 
+  // Rows scrolled into view warm their detail image ahead of the idle batch.
+  const warmVisibleImage = useCallback((fileId: string) => {
+    warmVisibleProductDetailImages([fileId]);
+  }, []);
+
   async function openProduct(sku: string) {
     setImportedEditorDraft(null);
     setReservedNewSku("");
@@ -1415,6 +1420,7 @@ function handleSaveTrialProduct(draft: TrialProductDraft) {
               onOpenProduct={(sku) => void openProduct(sku)}
               onOpenHistory={setVersionProduct}
               onPrefetchProduct={prefetchProduct}
+              onWarmVisibleImage={warmVisibleImage}
             />
             <Pagination
               page={page}
