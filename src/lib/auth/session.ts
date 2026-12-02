@@ -301,6 +301,33 @@ export async function getCurrentUserFromRequest(request: Request): Promise<Curre
   return getCurrentUserFromPayload(payload);
 }
 
+/**
+ * 轻量身份快照：只校验会话 cookie 的 HMAC 签名与过期时间，直接读取登录时写入 cookie
+ * 的身份（见 createSession / createLocalSession），不查数据库。
+ *
+ * 用途：商品图片签名这类低敏感只读接口。middleware 已用同一套 HMAC 校验放行页面，
+ * 这里保持相同安全级别，避免每次预览再跑一遍 session / 角色权限 / workspace 的 DB 查询。
+ * 代价：会话撤销、用户禁用、角色变更在 cookie 剩余有效期内不会立即反映到本接口
+ * （与 middleware 行为一致）；归属隔离仍由调用方按 organizationId / workspaceId 校验数据。
+ */
+export function getSessionUserSnapshotFromRequest(request: Request): CurrentUser | undefined {
+  const payload = parseSessionCookie(getRequestCookie(request, sessionCookieName));
+
+  if (!payload || new Date(payload.expiresAt).getTime() <= Date.now()) {
+    return undefined;
+  }
+
+  if (payload.driver === "local") {
+    return getAuthDriver() === "local" ? payload.localUser : undefined;
+  }
+
+  if (payload.driver !== getAuthDriver()) {
+    return undefined;
+  }
+
+  return payload.sessionUser;
+}
+
 export async function getCurrentUserFromSignedCookie(): Promise<CurrentUser | undefined> {
   const cookieStore = await cookies();
   const payload = parseSessionCookie(cookieStore.get(sessionCookieName)?.value);
