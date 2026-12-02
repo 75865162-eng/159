@@ -245,6 +245,7 @@ function mapProductListRow(record: Record<string, unknown>): ProductListItem {
     englishName: String(record.englishName ?? ""),
     image: toOptionalImageUrl(record.image),
     imageFileId: toOptionalString(record.imageFileId),
+    fallbackImageFileId: toOptionalString(record.fallbackImageFileId),
     warmFileIds: Array.isArray(record.warmFileIds)
       ? (record.warmFileIds as unknown[]).filter((id): id is string => typeof id === "string" && Boolean(id.trim()))
       : [],
@@ -559,6 +560,22 @@ export async function getProductsResponse(
                   AND LOWER(LEFT(file_id, 14)) <> 'product-image-'
               )
             ), ARRAY[]::text[]) AS "warmFileIds"
+            ,(
+              SELECT COALESCE(
+                CASE WHEN LOWER(LEFT(COALESCE(comp.asset#>>'{hotVariantImageAsset,thumbFileId}', ''), 14)) <> 'product-image-' THEN NULLIF(comp.asset#>>'{hotVariantImageAsset,thumbFileId}', '') END,
+                CASE WHEN LOWER(LEFT(COALESCE(comp.asset#>>'{hotVariantImageAsset,id}', ''), 14)) <> 'product-image-' THEN NULLIF(comp.asset#>>'{hotVariantImageAsset,id}', '') END
+              )
+              FROM jsonb_array_elements(
+                CASE
+                  WHEN jsonb_typeof(r."payload"#>'{workbookDetail,competitors}') = 'array'
+                  THEN r."payload"#>'{workbookDetail,competitors}'
+                  ELSE '[]'::jsonb
+                END
+              ) WITH ORDINALITY AS comp(asset, pos)
+              WHERE COALESCE(comp.asset#>>'{hotVariantImageAsset,thumbFileId}', comp.asset#>>'{hotVariantImageAsset,id}', '') <> ''
+              ORDER BY comp.pos
+              LIMIT 1
+            ) AS "fallbackImageFileId"
           FROM "ProductRecord" r
           LEFT JOIN "ProductSummaryRecord" s
             ON s."productRecordId" = r."id"

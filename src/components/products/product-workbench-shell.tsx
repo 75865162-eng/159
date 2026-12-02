@@ -412,7 +412,10 @@ export function ProductTable({
                   const listImage = getProductListImage(product);
                   // List thumbnails use a stable server-cached URL instead of a
                   // per-request R2 signed link. Large images/previews are untouched.
-                  const imageSource = product.imageFileId ? productThumbnailUrl(product.imageFileId) : listImage;
+                  // When a product has no main image, fall back to the first
+                  // competitor hot-variant thumbnail so the cell shows a real image.
+                  const thumbnailFileId = product.imageFileId || product.fallbackImageFileId;
+                  const imageSource = thumbnailFileId ? productThumbnailUrl(thumbnailFileId) : listImage;
                   const overdue = product.isOverdue ?? isProductWorkflowOverdue(product);
 
                   return (

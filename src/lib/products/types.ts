@@ -180,6 +180,9 @@ export type Product = {
   // returned by the lightweight list query so the browser can warm them while
   // idle after the list thumbnails are visible. Never persisted as product data.
   warmFileIds?: string[];
+  // First competitor hot-variant thumbnail fileId, used only as a display
+  // fallback in the list when the product has no main image. Never persisted.
+  fallbackImageFileId?: string;
   competitorAsins: string[];
   productWeightG: number;
   packageWeightG: number;
@@ -222,6 +225,8 @@ export type ProductListItem = {
   // Preview (1600px) fileIds for main image + competitor hot variants, used by
   // the client to warm detail previews during list idle time.
   warmFileIds?: string[];
+  // First competitor hot-variant thumbnail, display fallback when no main image.
+  fallbackImageFileId?: string;
   asin?: string;
   status: ProductStatus;
   currentOwner: string;

@@ -150,6 +150,7 @@ export function createProductListItem(record: {
   image?: string;
   imageFileId?: string;
   warmFileIds?: string[];
+  fallbackImageFileId?: string;
   asin?: string;
   status: string;
   selectionOwner: string;
@@ -178,6 +179,7 @@ export function createProductListItem(record: {
     image: record.image,
     imageFileId: record.imageFileId,
     warmFileIds: record.warmFileIds,
+    fallbackImageFileId: record.fallbackImageFileId,
     asin: record.asin,
     status,
     currentOwner: record.currentOwner ?? "",

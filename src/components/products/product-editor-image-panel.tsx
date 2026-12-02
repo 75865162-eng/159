@@ -19,6 +19,7 @@ export type ProductImageUploadProgress = {
 
 export function ProductEditorImagePanel({
   imageAssets,
+  fallbackAsset,
   uploadingFiles = [],
   onPreview,
   onUpload,
@@ -27,6 +28,10 @@ export function ProductEditorImagePanel({
   onRemove,
 }: {
   imageAssets?: ProductImageAsset[];
+  // Read-only display fallback when the product has no uploaded main image:
+  // the first competitor hot-variant image. Never added to imageAssets or
+  // persisted; uploading a real main image replaces it automatically.
+  fallbackAsset?: ProductImageAsset;
   uploadingFiles?: ProductImageUploadProgress[];
   onPreview: (asset: ProductImageAsset) => void;
   onUpload: (files: FileList | null) => void;
@@ -34,8 +39,11 @@ export function ProductEditorImagePanel({
   onRetryUpload?: (id: string) => void;
   onRemove: (index: number) => void;
 }) {
-  const primaryImageAsset = imageAssets?.[0];
-  const imageFileIds = (imageAssets ?? []).map((asset) => {
+  const hasMainImage = (imageAssets ?? []).length > 0;
+  const primaryImageAsset = hasMainImage ? imageAssets?.[0] : fallbackAsset;
+  // Include the fallback fileId so its signed thumbnail URL can be resolved.
+  const assetsToSign = hasMainImage ? (imageAssets ?? []) : fallbackAsset ? [fallbackAsset] : [];
+  const imageFileIds = assetsToSign.map((asset) => {
     const fileId = asset.thumbFileId || asset.id;
     return isPlaceholderProductImageAssetId(fileId) ? undefined : fileId;
   });
@@ -60,23 +68,28 @@ export function ProductEditorImagePanel({
     <div>
       <h3 className="text-lg font-bold text-foreground">图片</h3>
       {primaryImageAsset ? (
-        <button
-          type="button"
-          className="mt-4 flex aspect-square w-full overflow-hidden rounded-lg border border-border bg-surface-muted transition-colors hover:border-brand hover:bg-white"
-          onClick={() => onPreview(primaryImageAsset)}
-          title="点击查看大图"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={primaryImage}
-            alt="商品主图预览"
-            className="h-full w-full object-contain p-2"
-            onError={() => {
-              const fileId = primaryImageAsset.thumbFileId || primaryImageAsset.id;
-              if (!isPlaceholderProductImageAssetId(fileId)) retrySignedImage(fileId);
-            }}
-          />
-        </button>
+        <>
+          <button
+            type="button"
+            className="mt-4 flex aspect-square w-full overflow-hidden rounded-lg border border-border bg-surface-muted transition-colors hover:border-brand hover:bg-white"
+            onClick={() => onPreview(primaryImageAsset)}
+            title="点击查看大图"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={primaryImage}
+              alt="商品主图预览"
+              className="h-full w-full object-contain p-2"
+              onError={() => {
+                const fileId = primaryImageAsset.thumbFileId || primaryImageAsset.id;
+                if (!isPlaceholderProductImageAssetId(fileId)) retrySignedImage(fileId);
+              }}
+            />
+          </button>
+          {!hasMainImage ? (
+            <p className="mt-1.5 text-[11px] leading-4 text-muted">当前显示竞品图，上传主图后将自动替换。</p>
+          ) : null}
+        </>
       ) : (
         <label className="mt-4 flex aspect-square w-full cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-border bg-surface-muted text-center transition-colors hover:border-brand hover:bg-white">
           <ImagePlus className="h-8 w-8 text-brand" />

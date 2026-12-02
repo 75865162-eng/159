@@ -2305,6 +2305,11 @@ export function ProductEditor({
                 {!showHeavyDetail ? <p className="text-xs text-muted">完整图片附件待详情对齐</p> : null}
                 <ProductEditorImagePanel
                   imageAssets={draft.imageAssets}
+                  fallbackAsset={
+                    (draft.imageAssets ?? []).length === 0
+                      ? (workbookDetail?.competitors ?? []).find((row) => row.hotVariantImageAsset)?.hotVariantImageAsset
+                      : undefined
+                  }
                   uploadingFiles={imageUploads}
                   onPreview={(asset) => openImagePreview(asset, asset.thumbUrl)}
                   onUpload={handleImageUpload}
