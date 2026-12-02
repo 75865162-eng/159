@@ -34,7 +34,7 @@ import {
 } from "@/lib/products/workflow";
 import { isOperationsProgressComplete } from "@/lib/products/operations-progress";
 import { getProductAssetDownloadUrl, isPlaceholderProductImageAssetId } from "@/lib/products/image-assets";
-import { getProductImageUrls } from "@/lib/products/signed-image-urls";
+import { getProductImageUrls, prefetchProductDetailImages } from "@/lib/products/signed-image-urls";
 import { toLightweightProduct } from "@/lib/products/lightweight-product";
 import { PRODUCT_ATTACHMENT_MAX_BYTES, productAttachmentSizeError } from "@/lib/products/file-assets";
 import { appendCurrentWorkspaceScope } from "@/lib/products/image-assets";
@@ -427,6 +427,21 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
   useEffect(() => {
     productsRef.current = products;
   }, [products]);
+
+  // Idle-time background warm of detail images: the list already carries each
+  // SKU's primary imageFileId, which is the exact fileId the detail panel
+  // requests. Pre-fetching it into the browser cache makes every later SKU
+  // open instant, while staying off the critical path of the list render.
+  useEffect(() => {
+    if (productsLoading || products.length === 0) return;
+    const fileIds = products.map((product) => product.imageFileId);
+    if (!fileIds.some((id) => Boolean(id?.trim()))) return;
+
+    const cancel = scheduleNonCriticalTask(() => {
+      void prefetchProductDetailImages(fileIds);
+    });
+    return cancel;
+  }, [products, productsLoading]);
 
   useEffect(() => {
     filtersRef.current = filters;

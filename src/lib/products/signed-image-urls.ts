@@ -100,6 +100,57 @@ function queueProductImageUrlRefresh(fileIds: string[]) {
   });
 }
 
+// IDs whose detail image has already been warmed in this browser session.
+// Keyed by scope so a workspace/account switch can warm again under the new scope.
+const warmedDetailImages = new Set<string>();
+// Keep Image objects alive until they settle; otherwise GC can drop the
+// onload/onerror callback and stall the batch's Promise.all.
+const prefetchImageRefs = new Set<HTMLImageElement>();
+const PREFETCH_BATCH_SIZE = 50;
+
+/**
+ * Warm the browser HTTP cache for product detail images in the background.
+ *
+ * Detail images are served from stable, immutable URLs (see image-url-access),
+ * so once an image has been fetched here, opening that SKU later reuses the
+ * cached bytes instead of hitting the server again. This is intentionally
+ * best-effort and low-priority: callers should schedule it during idle time.
+ */
+export async function prefetchProductDetailImages(fileIds: Array<string | undefined>): Promise<void> {
+  if (typeof window === "undefined") return;
+
+  const scopeKey = JSON.stringify(getScopeHeaders());
+  const ids = [...new Set(fileIds.map((id) => id?.trim()).filter((id): id is string => Boolean(id)))];
+  const fresh = ids.filter((id) => !warmedDetailImages.has(`${scopeKey}::${id}`));
+  if (!fresh.length) return;
+
+  // Reserve before awaiting so concurrent product loads don't duplicate work.
+  fresh.forEach((id) => warmedDetailImages.add(`${scopeKey}::${id}`));
+
+  try {
+    for (let start = 0; start < fresh.length; start += PREFETCH_BATCH_SIZE) {
+      const batch = fresh.slice(start, start + PREFETCH_BATCH_SIZE);
+      const urls = await getProductImageUrls(batch);
+      // Creating an Image and setting src issues a real request that populates
+      // the browser HTTP cache; the immutable header keeps it for subsequent opens.
+      await Promise.all([...urls.values()].map((url) => new Promise<void>((resolve) => {
+        const image = new window.Image();
+        const settle = () => {
+          prefetchImageRefs.delete(image);
+          resolve();
+        };
+        image.onload = settle;
+        image.onerror = settle;
+        prefetchImageRefs.add(image);
+        image.src = url;
+      })));
+    }
+  } catch {
+    // Best-effort: release reservations so a later idle pass can retry.
+    fresh.forEach((id) => warmedDetailImages.delete(`${scopeKey}::${id}`));
+  }
+}
+
 export function useProductImageUrls(fileIds: Array<string | undefined>) {
   const fileIdsKey = fileIds.filter((id): id is string => Boolean(id?.trim())).map((id) => id.trim()).join("|");
   const normalizedIds = useMemo(() => fileIdsKey ? [...new Set(fileIdsKey.split("|"))] : [], [fileIdsKey]);
