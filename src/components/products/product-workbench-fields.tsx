@@ -114,10 +114,12 @@ export function DecimalInput({
   value,
   onChange,
   compact = false,
+  fluid = false,
 }: {
   value: number;
   onChange: (value: number) => void;
   compact?: boolean;
+  fluid?: boolean;
 }) {
   const [text, setText] = useState(String(value));
 
@@ -133,7 +135,7 @@ export function DecimalInput({
 
   return (
     <input
-      className={`h-8 rounded-md border border-border bg-white px-2 text-xs text-foreground outline-none focus:border-brand ${compact ? "w-[60px] min-w-[60px]" : "w-full min-w-[88px]"}`}
+      className={`h-8 rounded-md border border-border bg-white px-2 text-xs text-foreground outline-none focus:border-brand ${fluid ? "w-full min-w-0" : compact ? "w-[60px] min-w-[60px]" : "w-full min-w-[88px]"}`}
       type="text"
       inputMode="decimal"
       value={text}
