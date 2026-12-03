@@ -110,13 +110,18 @@ function ProductListThumbnail({ src, alt }: { src: string; alt: string }) {
   }
 
   return (
+    // List thumbnails must appear immediately on scroll (no native lazy load).
+    // Virtual scrolling already limits rendering to the visible rows + overscan,
+    // and the small 160px webp is served from the server disk cache, so an eager
+    // request here fills the cell without a blank frame. SKU-internal previews
+    // remain lazy (prewarmPreviewImages on idle); this only affects the list cell.
     // eslint-disable-next-line @next/next/no-img-element
     <img
       src={src}
       alt={alt}
-      loading="lazy"
+      loading="eager"
       decoding="async"
-      fetchPriority="low"
+      fetchPriority="high"
       className="h-full w-full object-contain"
       onError={() => setFailed(true)}
     />
