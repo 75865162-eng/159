@@ -7,7 +7,7 @@ export const productStatusLabels: Record<ProductStatus, string> = {
   ops_review: "运营确认中",
   design_in_progress: "美工处理中",
   listed: "已上架",
-  canceled: "已取消",
+  canceled: "未入选",
   delisted: "已下架",
   patent_risk: "专利风险",
 };

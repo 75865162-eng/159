@@ -2324,7 +2324,7 @@ export function ProductEditor({
                   <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                     <ReadonlyField label="SKU（系统生成）" value={draft.sku} />
                     <LabeledInput label="中文名（必填）" value={draft.chineseName} onChange={(value) => setField("chineseName", value)} />
-                    <LabeledInput label="英文名（必填）" value={draft.englishName} onChange={(value) => setField("englishName", value)} />
+                    <LabeledInput label="英文名（必填）" value={draft.englishName} onChange={(value) => setField("englishName", value)} searchLink={draft.englishName} searchLabel="在 Amazon 搜索英文名" />
                     <div className="space-y-1 text-xs font-semibold text-muted">
                       主 ASIN
                       <div className="flex items-end gap-2">
@@ -2389,9 +2389,9 @@ export function ProductEditor({
                           <p className="text-sm font-bold text-foreground">业务流转</p>
                           <Badge tone={productWorkflowStageTones[workflowStage]}>{productWorkflowStageLabels[workflowStage]}</Badge>
                         </div>
-                        <p className="mt-1 text-xs text-muted">
-                          {workflowOverdue ? "已超 3 天未处理，需要提醒当前负责人。" : "每次流转会自动生成 3 天处理期限。"}
-                        </p>
+                        {workflowOverdue ? (
+                          <p className="mt-1 text-xs text-muted">已超 3 天未处理，需要提醒当前负责人。</p>
+                        ) : null}
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <Button
@@ -2424,7 +2424,6 @@ export function ProductEditor({
                         </Button>
                       </div>
                     </div>
-                    {!canMarkWorkflowDone ? <p className="mt-2 text-xs text-muted">请先在“运营进度”里完成必填项，再标记业务流转完成。</p> : null}
                     {workflowOverdue ? (
                       <div className="mt-3 flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
                         <Bell className="h-4 w-4" />

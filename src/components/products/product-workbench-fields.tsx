@@ -9,6 +9,8 @@ export function LabeledInput({
   placeholder,
   type = "text",
   size = "default",
+  searchLink,
+  searchLabel,
 }: {
   label: string;
   value: string;
@@ -16,6 +18,8 @@ export function LabeledInput({
   placeholder?: string;
   type?: string;
   size?: "default" | "compact";
+  searchLink?: string;
+  searchLabel?: string;
 }) {
   const isNumberInput = type === "number";
   const heightClass = size === "compact" ? "h-8" : "h-10";
@@ -30,30 +34,33 @@ export function LabeledInput({
   return (
     <label className="text-xs font-semibold text-muted">
       {label}
-      <input
-        className={`mt-1 ${heightClass} w-full rounded-md border border-border bg-white px-3 text-sm text-foreground outline-none focus:border-brand`}
-        type={isNumberInput ? "text" : type}
-        inputMode={isNumberInput ? "decimal" : undefined}
-        value={isNumberInput ? numberText : value}
-        placeholder={placeholder}
-        onChange={(event) => {
-          if (isNumberInput) {
-            setNumberText(event.target.value);
-            return;
-          }
-          onChange(event.target.value);
-        }}
-        onBlur={() => {
-          if (isNumberInput) {
-            onChange(numberText);
-          }
-        }}
-        onKeyDown={(event) => {
-          if (isNumberInput && event.key === "Enter") {
-            event.currentTarget.blur();
-          }
-        }}
-      />
+      <div className={`mt-1 flex items-center gap-2 ${searchLink === undefined ? "block" : ""}`}>
+        <input
+          className={`${heightClass} ${searchLink === undefined ? "w-full" : "min-w-0 flex-1"} rounded-md border border-border bg-white px-3 text-sm text-foreground outline-none focus:border-brand`}
+          type={isNumberInput ? "text" : type}
+          inputMode={isNumberInput ? "decimal" : undefined}
+          value={isNumberInput ? numberText : value}
+          placeholder={placeholder}
+          onChange={(event) => {
+            if (isNumberInput) {
+              setNumberText(event.target.value);
+              return;
+            }
+            onChange(event.target.value);
+          }}
+          onBlur={() => {
+            if (isNumberInput) {
+              onChange(numberText);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (isNumberInput && event.key === "Enter") {
+              event.currentTarget.blur();
+            }
+          }}
+        />
+        {searchLink === undefined ? null : <AmazonSearchLinkButton keyword={searchLink} label={searchLabel} />}
+      </div>
     </label>
   );
 }
@@ -229,7 +236,7 @@ export function AmazonLinkButton({ asin }: { asin: string }) {
   );
 }
 
-export function AmazonSearchLinkButton({ keyword }: { keyword: string }) {
+export function AmazonSearchLinkButton({ keyword, label = "在 Amazon 搜索关键词" }: { keyword: string; label?: string }) {
   const href = buildAmazonSearchLink(keyword);
   return (
     <a
@@ -237,8 +244,8 @@ export function AmazonSearchLinkButton({ keyword }: { keyword: string }) {
       href={href || "#"}
       target="_blank"
       rel="noreferrer"
-      title="在 Amazon 搜索关键词"
-      aria-label="在 Amazon 搜索关键词"
+      title={label}
+      aria-label={label}
     >
       <ArrowUpRight className="h-4 w-4" />
     </a>
