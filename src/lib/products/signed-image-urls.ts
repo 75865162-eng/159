@@ -111,7 +111,7 @@ const warmedDetailImages = new Set<string>();
 // Keep Image objects alive until they settle; otherwise GC can drop the
 // onload/onerror callback and stall a batch.
 const prefetchImageRefs = new Set<HTMLImageElement>();
-const PREWARM_CONCURRENCY = 4;
+const PREWARM_CONCURRENCY = 6;
 
 async function loadImageIntoCache(url: string): Promise<void> {
   await new Promise<void>((resolve) => {

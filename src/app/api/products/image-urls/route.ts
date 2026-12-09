@@ -73,10 +73,16 @@ export async function POST(request: Request) {
     // every image from R2 on each preview open. These URLs depend only on the
     // immutable fileId and are served with a long immutable cache header.
     const expiresAt = new Date(Date.now() + signedUrlTtlSeconds * 1000).toISOString();
-    const urls = files.map((file) => ({
-      fileId: file.id,
-      url: productImageUrl(file.id, scope),
-    }));
+    // Preserve the caller's order. Prisma's `id IN (...)` does NOT guarantee
+    // result order; the list prewarmer sends first-screen SKUs first so their
+    // images are downloaded before off-screen rows. Returning in DB order broke
+    // that priority (first SKU landed at index 20/72), so the client warmed the
+    // wrong images first and opening a detail still had to download. Emit URLs
+    // in the exact requested fileIds order instead.
+    const fileById = new Map(files.map((file) => [file.id, file]));
+    const urls = fileIds
+      .filter((fileId) => fileById.has(fileId))
+      .map((fileId) => ({ fileId, url: productImageUrl(fileId, scope) }));
 
     return NextResponse.json({ urls, expiresAt }, {
       headers: { "Cache-Control": "private, max-age=0, no-store" },

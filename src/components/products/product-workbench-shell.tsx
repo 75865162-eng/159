@@ -281,6 +281,13 @@ export function ProductTable({
   // prevents re-warming on every scroll. Big images are NOT downloaded here —
   // originals are warmed only after the user opens a SKU's detail.
   const warmedSkusRef = useRef<Set<string>>(new Set());
+  // Warm only a bounded batch of rows at a time. The virtual window includes
+  // overscan (~28 rows => ~72 originals, 20-30MB); firing all of them in one
+  // idle callback saturated the link and made the whole page feel slower to
+  // open. A small batch centred on the top of the list finishes in a few
+  // seconds, so the SKUs a user actually clicks first are ready on open;
+  // scrolling queues the next batch incrementally.
+  const PREWARM_SKU_BATCH = 10;
   // Include each SKU's warmFileIds in the key: on first mount the list can come
   // from a stale local cache without warmFileIds, then be replaced by server data
   // that has them. The changed signature re-runs this effect so those rows get
@@ -291,13 +298,16 @@ export function ProductTable({
   useEffect(() => {
     const freshSkus = visibleProducts.filter((product) => !warmedSkusRef.current.has(product.sku));
     if (!freshSkus.length) return;
-    const fileIds = freshSkus.flatMap((product) => product.warmFileIds ?? []);
+    // Keep list order so the top (most likely to be opened) SKU is warmed first;
+    // the image-urls endpoint now preserves this order end-to-end.
+    const batch = freshSkus.slice(0, PREWARM_SKU_BATCH);
+    const fileIds = batch.flatMap((product) => product.warmFileIds ?? []);
     if (!fileIds.length) return;
     // Mark as warmed only once we actually have fileIds to warm. Marking earlier
     // (before the empty check) permanently skips a SKU whose warmFileIds arrive
     // on a later render, e.g. the first rows on initial mount — they then never
     // get prewarmed and the detail panel re-downloads on open.
-    freshSkus.forEach((product) => warmedSkusRef.current.add(product.sku));
+    batch.forEach((product) => warmedSkusRef.current.add(product.sku));
     const run = () => prewarmPreviewImages(fileIds);
     // Do NOT cancel the scheduled warm-up on effect cleanup. visibleSkuKey changes
     // frequently as the virtual list re-renders/scrolls; cancelling here used to
@@ -305,11 +315,13 @@ export function ProductTable({
     // those SKUs were already marked warmed — so they were never prewarmed and the
     // detail panel re-downloaded on open. prewarmPreviewImages de-dupes internally
     // (urlCache + warmedDetailImages), so letting overlapping runs finish is safe.
+    // A short timeout starts warming promptly (~1s) instead of idling 2.5s, so a
+    // detail opened shortly after login is more likely to hit the cache.
     if (typeof window.requestIdleCallback === "function") {
-      window.requestIdleCallback(run, { timeout: 2500 });
+      window.requestIdleCallback(run, { timeout: 1000 });
       return;
     }
-    window.setTimeout(run, 600);
+    window.setTimeout(run, 300);
     // visibleSkuKey captures the visible set without re-running on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleSkuKey]);
