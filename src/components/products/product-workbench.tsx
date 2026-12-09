@@ -260,6 +260,41 @@ function scheduleNonCriticalTask(callback: () => void, timeout = 1500) {
   return () => window.clearTimeout(timer);
 }
 
+/**
+ * 读取详情类接口的响应体并解析 JSON。偶发情况下（会话切换、网关抖动）响应体可能
+ * 为空或不是 JSON，直接 response.json() 会抛出难懂的 "Unexpected end of JSON input"。
+ * 这里先读文本、给出可读错误，并对空响应/非 JSON 自动重试一次，让偶发抖动自愈。
+ */
+async function readJsonWithOneRetry<T>(url: string, init?: RequestInit): Promise<{ response: Response; data: T }> {
+  const parseOnce = async () => {
+    const response = await fetch(url, init);
+    const text = await response.text();
+    if (!text.trim()) {
+      const error = new Error("服务返回空响应，请重试。") as Error & { retryable?: boolean };
+      error.retryable = true;
+      throw error;
+    }
+    let data: T;
+    try {
+      data = JSON.parse(text) as T;
+    } catch {
+      const error = new Error("服务返回了无效数据，请重试。") as Error & { retryable?: boolean };
+      error.retryable = true;
+      throw error;
+    }
+    return { response, data };
+  };
+
+  try {
+    return await parseOnce();
+  } catch (error) {
+    if (!(error as { retryable?: boolean }).retryable) throw error;
+    // 空响应/非 JSON 多为瞬时抖动，稍等片刻重试一次
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    return parseOnce();
+  }
+}
+
 function getProductDetailCacheKey(workspaceId: string, sku: string) {
   return `${workspaceId || "default"}:${sku.trim()}`;
 }
@@ -914,15 +949,14 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
     if (inFlight) return inFlight;
 
     const request = (async () => {
-      const response = await fetch(`/api/products/${encodeURIComponent(sku)}/detail`, {
-        cache: "no-store",
-        headers: { "x-workspace-id": workspaceId },
-      });
-      const data = (await response.json()) as {
+      const { response, data } = await readJsonWithOneRetry<{
         product?: Product;
         permissions?: SkuEditPermission;
         error?: string;
-      };
+      }>(`/api/products/${encodeURIComponent(sku)}/detail`, {
+        cache: "no-store",
+        headers: { "x-workspace-id": workspaceId },
+      });
       if (!response.ok || !data.product) throw new Error(data.error || "商品详情读取失败");
       if (data.permissions) skuEditPermissionCache.set(cacheKey, data.permissions);
       productDetailCache.set(cacheKey, data.product);
@@ -1666,8 +1700,10 @@ export function ProductEditor({
     setEditorError("");
     try {
       await localDraft.flush();
-      const response = await fetch(`/api/products/${encodeURIComponent(draft.sku)}/detail`, { cache: "no-store", headers: { "x-workspace-id": editorWorkspaceId } });
-      const data = await response.json() as { product?: Product; error?: string };
+      const { response, data } = await readJsonWithOneRetry<{ product?: Product; error?: string }>(
+        `/api/products/${encodeURIComponent(draft.sku)}/detail`,
+        { cache: "no-store", headers: { "x-workspace-id": editorWorkspaceId } },
+      );
       if (!response.ok || !data.product || !Number.isInteger(data.product.revision)) throw new Error(data.error || "最新商品读取失败");
       setLatest(productToDraft(data.product, products, nextSku));
     } catch (error) {
