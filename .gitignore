@@ -66,3 +66,6 @@ standalone-start.*.log
 /scripts/selection-pipeline/data/
 /selections/*
 !/selections/_example/
+
+# 部署/验证临时日志
+deploy_*.log
