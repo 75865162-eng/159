@@ -281,13 +281,23 @@ export function ProductTable({
   // prevents re-warming on every scroll. Big images are NOT downloaded here —
   // originals are warmed only after the user opens a SKU's detail.
   const warmedSkusRef = useRef<Set<string>>(new Set());
-  const visibleSkuKey = visibleProducts.map((product) => product.sku).join("|");
+  // Include each SKU's warmFileIds in the key: on first mount the list can come
+  // from a stale local cache without warmFileIds, then be replaced by server data
+  // that has them. The changed signature re-runs this effect so those rows get
+  // prewarmed instead of being skipped forever.
+  const visibleSkuKey = visibleProducts
+    .map((product) => `${product.sku}:${(product.warmFileIds ?? []).join(",")}`)
+    .join("|");
   useEffect(() => {
     const freshSkus = visibleProducts.filter((product) => !warmedSkusRef.current.has(product.sku));
     if (!freshSkus.length) return;
-    freshSkus.forEach((product) => warmedSkusRef.current.add(product.sku));
     const fileIds = freshSkus.flatMap((product) => product.warmFileIds ?? []);
     if (!fileIds.length) return;
+    // Mark as warmed only once we actually have fileIds to warm. Marking earlier
+    // (before the empty check) permanently skips a SKU whose warmFileIds arrive
+    // on a later render, e.g. the first rows on initial mount — they then never
+    // get prewarmed and the detail panel re-downloads on open.
+    freshSkus.forEach((product) => warmedSkusRef.current.add(product.sku));
     const run = () => prewarmPreviewImages(fileIds);
     if (typeof window.requestIdleCallback === "function") {
       const idleId = window.requestIdleCallback(run, { timeout: 2500 });
