@@ -183,6 +183,8 @@ export type Product = {
   // First competitor hot-variant thumbnail fileId, used only as a display
   // fallback in the list when the product has no main image. Never persisted.
   fallbackImageFileId?: string;
+  // 区域1利润试算第一行的海运毛利率，仅列表展示，由列表API计算，不持久化。
+  grossMargin?: string;
   competitorAsins: string[];
   productWeightG: number;
   packageWeightG: number;
@@ -236,6 +238,8 @@ export type ProductListItem = {
   purchasePrice?: number;
   supplierName?: string;
   specs?: string;
+  // 区域1利润试算第一行的海运毛利率（列表「毛利率」列展示）。
+  grossMargin?: string;
   keywords?: string;
   note?: string;
   selectionOwner?: string;

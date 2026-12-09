@@ -2367,7 +2367,7 @@ export function ProductEditor({
                       </label>
                     </div>
                     {draft.status === "canceled" ? (
-                      <fieldset disabled={!showHeavyDetail || conclusionUploading}>
+                      <fieldset disabled={!showHeavyDetail || conclusionUploading} className="min-w-0 md:col-span-2 xl:col-span-2">
                       <ConclusionExcelField
                         file={draft.conclusionExcelFile}
                         uploading={conclusionUploading}

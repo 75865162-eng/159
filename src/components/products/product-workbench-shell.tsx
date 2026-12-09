@@ -33,9 +33,9 @@ const PRODUCT_TABLE_COLUMNS: ProductTableColumn[] = [
   { label: "运营", width: 84 },
   { label: "美工", width: 84 },
   { label: "供应商名称", width: 140 },
-  { label: "规格", width: 130 },
+  { label: "毛利率", width: 130 },
   { label: "创建日期", width: 160 },
-  { label: "选品关键词", width: 180 },
+  { label: "英文名", width: 180 },
   { label: "备注", width: 140 },
   { label: "版本", width: 72, alignRight: true },
 ];
@@ -484,7 +484,7 @@ export function ProductTable({
                         <p className="truncate" title={product.supplierName || "--"}>{product.supplierName || "--"}</p>
                       </td>
                       <td className="px-3">
-                        <p className="truncate text-xs" title={product.specs || "--"}>{product.specs || "--"}</p>
+                        <p className="truncate text-xs font-semibold text-danger" title={product.grossMargin || "--"}>{product.grossMargin || "--"}</p>
                       </td>
                       <td className="px-3">
                         {(() => {
@@ -502,7 +502,7 @@ export function ProductTable({
                         })()}
                       </td>
                       <td className="px-3">
-                        <p className="truncate text-xs" title={product.keywords || "--"}>{product.keywords || "--"}</p>
+                        <p className="truncate text-xs" title={product.englishName || "--"}>{product.englishName || "--"}</p>
                       </td>
                       <td className="px-3">
                         <p className="truncate text-xs" title={product.note || "--"}>{product.note || "--"}</p>

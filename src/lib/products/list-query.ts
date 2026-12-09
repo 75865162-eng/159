@@ -163,6 +163,7 @@ export function createProductListItem(record: {
   purchasePrice?: number;
   supplierName?: string;
   specs?: string;
+  grossMargin?: string;
   keywords?: string;
   note?: string;
   workflowDueAt?: Date | null;
@@ -189,6 +190,7 @@ export function createProductListItem(record: {
     purchasePrice: record.purchasePrice,
     supplierName: record.supplierName,
     specs: record.specs,
+    grossMargin: record.grossMargin,
     keywords: record.keywords,
     note: record.note,
     selectionOwner: record.selectionOwner,

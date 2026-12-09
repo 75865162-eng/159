@@ -32,8 +32,36 @@ import { ProductRecordRevisionConflictError } from "@/lib/products/product-recor
 import { InvalidProductStatusError } from "@/lib/products/status-machine";
 import { saveProductAggregate } from "@/lib/products/product-aggregate-service";
 import { ProductWritePermissionError } from "@/lib/products/sku-permission";
+import { calculateExcelPricing } from "@/components/products/product-workbench-utils";
+import type { TrialPriceRow } from "@/components/products/product-workbench-model";
 
 export const runtime = "nodejs";
+
+// 列表「毛利率」列取区域1利润试算第一行的海运毛利率，复用与详情页
+// calculateExcelPricing 完全相同的算法（含 FBA 自动报价），避免两份口径漂移。
+function computeFirstRowGrossMargin(raw: unknown): string | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const row = raw as Partial<TrialPriceRow>;
+  const num = (value: unknown, fallback = 0) => typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  const full: TrialPriceRow = {
+    name: typeof row.name === "string" ? row.name : "",
+    lengthCm: num(row.lengthCm),
+    widthCm: num(row.widthCm),
+    heightCm: num(row.heightCm),
+    actualWeightKg: num(row.actualWeightKg),
+    suggestedPrice: num(row.suggestedPrice),
+    purchaseCost: num(row.purchaseCost),
+    oceanFreightUnitPrice: num(row.oceanFreightUnitPrice, 12),
+    fbaFee: num(row.fbaFee),
+    exchangeRate: num(row.exchangeRate, 6.9),
+  };
+  try {
+    const calc = calculateExcelPricing(full);
+    return `${(calc.profitRate * 100).toFixed(1)}%`;
+  } catch {
+    return undefined;
+  }
+}
 
 const maxProductPayloadBytes = 8 * 1024 * 1024;
 
@@ -261,6 +289,7 @@ function mapProductListRow(record: Record<string, unknown>): ProductListItem {
     purchasePrice: toOptionalNumber(record.purchasePrice),
     supplierName: toOptionalString(record.supplierName),
     specs: toOptionalString(record.specs),
+    grossMargin: computeFirstRowGrossMargin(record.firstPricingRow),
     keywords: toOptionalString(record.keywords),
     note: toOptionalString(record.note),
     workflowDueAt: toOptionalDate(record.workflowDueAt),
@@ -489,7 +518,12 @@ export async function getProductsResponse(
             COALESCE(s."createdAt", r."createdAt") AS "createdAt",
             COALESCE(s."updatedAt", r."updatedAt") AS "updatedAt",
             COALESCE(s."purchasePrice", r."purchasePrice") AS "purchasePrice",
-            COALESCE(s."supplierName", r."supplierName") AS "supplierName",
+            COALESCE(
+              NULLIF(r."payload"#>>'{workbookDetail,suppliers,0,factoryName}', ''),
+              s."supplierName",
+              r."supplierName"
+            ) AS "supplierName",
+            r."payload"#>'{workbookDetail,pricingRows,0}' AS "firstPricingRow",
             COALESCE(s."workflowDueAt", r."workflowDueAt") AS "workflowDueAt",
             CASE
               WHEN COALESCE(s."status", r."status") IN ('listed', 'canceled', 'delisted', 'patent_risk') THEN false
