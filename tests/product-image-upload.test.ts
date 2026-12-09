@@ -5,7 +5,7 @@ import {
   selectProductImageFiles,
   uploadProductImageFile,
 } from "@/components/products/product-attachment-upload";
-import { getProductAssetDownloadUrl, getProductListImage, getProductOriginalImage } from "@/lib/products/image-assets";
+import { getProductAssetDownloadUrl, getProductListImage, getProductOriginalImage, isRetryableUploadFailure } from "@/lib/products/image-assets";
 import { createProductImagePreview } from "@/lib/products/image-preview";
 
 function createImageFile(name = "hero.png", size = 10) {
@@ -19,6 +19,19 @@ test("product image selection respects the remaining ten-image limit", () => {
   assert.equal(selectProductImageFiles(files, 8).length, 2);
   assert.equal(selectProductImageFiles(files, 10).length, 0);
   assert.equal(selectProductImageFiles(files, 3, 4).length, 1);
+});
+
+test("upload only retries transient failures and never retries client errors or cancellation", () => {
+  const ok = { response: { ok: true, status: 200 }, body: { asset: { id: "f1" } } };
+  assert.equal(isRetryableUploadFailure(ok), false);
+  assert.equal(isRetryableUploadFailure({ response: { ok: false, status: 500 }, body: {} }), true);
+  assert.equal(isRetryableUploadFailure({ response: { ok: false, status: 502 }, body: {} }), true);
+  assert.equal(isRetryableUploadFailure({ response: { ok: false, status: 0 }, body: {} }), true);
+  assert.equal(isRetryableUploadFailure({ response: { ok: true, status: 200 }, body: {} }), true);
+  assert.equal(isRetryableUploadFailure({ response: { ok: false, status: 400 }, body: { error: "格式不支持" } }), false);
+  assert.equal(isRetryableUploadFailure({ response: { ok: false, status: 401 }, body: { error: "Unauthorized." } }), false);
+  assert.equal(isRetryableUploadFailure(new Error("网络错误")), true);
+  assert.equal(isRetryableUploadFailure(new Error("商品附件上传已取消。")), false);
 });
 
 test("product image preview uses a single WebP size capped at 1600 pixels", async () => {

@@ -135,7 +135,7 @@ export async function uploadProductAttachmentAsset(file: File, options?: Product
   const data = await uploadProductFormData("/api/products/file-assets/upload", appendCurrentWorkspaceScope(formData), options);
 
   if (!data.response.ok || !data.body.asset?.id) {
-    throw new Error(data.body.error || "商品附件上传失败。");
+    throw new Error(data.body.error?.trim() || "图片上传失败（服务器暂时繁忙），请重新上传后再保存。");
   }
 
   return data.body.asset;
@@ -177,27 +177,40 @@ export async function uploadDataUrlAsProductAttachment(value: string, fileName: 
   return uploadProductAttachmentAsset(new File([bytes], ensureProductAttachmentFileName(fileName, mimeType), { type: mimeType }));
 }
 
-async function uploadProductFormData(
-  url: string,
-  formData: FormData,
-  options?: ProductUploadOptions,
-): Promise<{
+type ProductUploadResponse = {
   response: { ok: boolean; status: number };
   body: {
     asset?: ProductImageAsset & { downloadUrl?: string; url?: string };
     error?: string;
   };
-}> {
+};
+
+export function isRetryableUploadFailure(result: ProductUploadResponse | Error): boolean {
+  // 网络层错误（onerror）值得重试。
+  if (result instanceof Error) {
+    return !/已取消/.test(result.message);
+  }
+  // 只在明确的临时性失败上重试：5xx、空响应体（status 0）、或 200 但返回空内容。
+  const { status, ok } = result.response;
+  if (!ok && (status === 0 || status >= 500)) return true;
+  if (ok && !result.body.asset?.id && Object.keys(result.body).length === 0) return true;
+  return false;
+}
+
+function uploadProductFormDataOnce(
+  url: string,
+  formData: FormData,
+  options?: ProductUploadOptions,
+): Promise<ProductUploadResponse> {
   if (typeof XMLHttpRequest === "undefined") {
-    const response = await fetch(url, { method: "POST", body: formData });
-    const body = (await response.json().catch(() => ({}))) as {
-      asset?: ProductImageAsset & { downloadUrl?: string; url?: string };
-      error?: string;
-    };
-    return { response: { ok: response.ok, status: response.status }, body };
+    return (async () => {
+      const response = await fetch(url, { method: "POST", body: formData });
+      const body = (await response.json().catch(() => ({}))) as ProductUploadResponse["body"];
+      return { response: { ok: response.ok, status: response.status }, body };
+    })();
   }
 
-  return await new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url);
     xhr.upload.onprogress = (event) => {
@@ -206,10 +219,7 @@ async function uploadProductFormData(
       }
     };
     xhr.onload = () => {
-      let body: {
-        asset?: ProductImageAsset & { downloadUrl?: string; url?: string };
-        error?: string;
-      } = {};
+      let body: ProductUploadResponse["body"] = {};
       try {
         body = JSON.parse(xhr.responseText) as typeof body;
       } catch {
@@ -224,4 +234,44 @@ async function uploadProductFormData(
     xhr.onabort = () => reject(new Error("商品附件上传已取消。"));
     xhr.send(formData);
   });
+}
+
+async function uploadProductFormData(
+  url: string,
+  formData: FormData,
+  options?: ProductUploadOptions,
+): Promise<ProductUploadResponse> {
+  const maxAttempts = 3;
+  let lastFailure: ProductUploadResponse | Error | undefined;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (options?.signal?.aborted) {
+      throw new Error("商品附件上传已取消。");
+    }
+    try {
+      const result = await uploadProductFormDataOnce(url, formData, options);
+      if (result.response.ok && result.body.asset?.id) {
+        return result;
+      }
+      lastFailure = result;
+      if (!isRetryableUploadFailure(result)) {
+        return result;
+      }
+    } catch (error) {
+      lastFailure = error instanceof Error ? error : new Error("商品附件上传失败。");
+      if (!isRetryableUploadFailure(lastFailure)) {
+        throw lastFailure;
+      }
+    }
+
+    if (attempt < maxAttempts - 1) {
+      options?.onUploadProgress?.(0);
+      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+    }
+  }
+
+  if (lastFailure instanceof Error) {
+    throw lastFailure;
+  }
+  return lastFailure as ProductUploadResponse;
 }
