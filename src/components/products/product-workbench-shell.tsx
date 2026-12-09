@@ -299,12 +299,17 @@ export function ProductTable({
     // get prewarmed and the detail panel re-downloads on open.
     freshSkus.forEach((product) => warmedSkusRef.current.add(product.sku));
     const run = () => prewarmPreviewImages(fileIds);
+    // Do NOT cancel the scheduled warm-up on effect cleanup. visibleSkuKey changes
+    // frequently as the virtual list re-renders/scrolls; cancelling here used to
+    // drop the pending idle callback for the first rows before it ever ran, while
+    // those SKUs were already marked warmed — so they were never prewarmed and the
+    // detail panel re-downloaded on open. prewarmPreviewImages de-dupes internally
+    // (urlCache + warmedDetailImages), so letting overlapping runs finish is safe.
     if (typeof window.requestIdleCallback === "function") {
-      const idleId = window.requestIdleCallback(run, { timeout: 2500 });
-      return () => window.cancelIdleCallback(idleId);
+      window.requestIdleCallback(run, { timeout: 2500 });
+      return;
     }
-    const timer = window.setTimeout(run, 600);
-    return () => window.clearTimeout(timer);
+    window.setTimeout(run, 600);
     // visibleSkuKey captures the visible set without re-running on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleSkuKey]);
