@@ -270,7 +270,7 @@ async function readJsonWithOneRetry<T>(url: string, init?: RequestInit): Promise
     const response = await fetch(url, init);
     const text = await response.text();
     if (!text.trim()) {
-      const error = new Error("服务返回空响应，请重试。") as Error & { retryable?: boolean };
+      const error = new Error("服务返回空响应，请重试") as Error & { retryable?: boolean };
       error.retryable = true;
       throw error;
     }
@@ -278,7 +278,7 @@ async function readJsonWithOneRetry<T>(url: string, init?: RequestInit): Promise
     try {
       data = JSON.parse(text) as T;
     } catch {
-      const error = new Error("服务返回了无效数据，请重试。") as Error & { retryable?: boolean };
+      const error = new Error("服务返回了无效数据，请重试") as Error & { retryable?: boolean };
       error.retryable = true;
       throw error;
     }
