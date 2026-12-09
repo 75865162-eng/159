@@ -579,9 +579,18 @@ export async function getProductsResponse(
             ,COALESCE((
               SELECT ARRAY(
                 SELECT DISTINCT file_id FROM (
-                  SELECT NULLIF(image_asset.asset->>'previewFileId', '') AS file_id
+                  -- Warm the SAME fileId the detail panel renders (asset.thumbFileId || asset.id),
+                  -- not previewFileId. Older uploads only carry the id field, so keying warm-up on
+                  -- previewFileId missed almost every image and detail opens re-downloaded.
+                  SELECT COALESCE(
+                    CASE WHEN LOWER(LEFT(COALESCE(image_asset.asset->>'thumbFileId', ''), 14)) <> 'product-image-' THEN NULLIF(image_asset.asset->>'thumbFileId', '') END,
+                    CASE WHEN LOWER(LEFT(COALESCE(image_asset.asset->>'id', ''), 14)) <> 'product-image-' THEN NULLIF(image_asset.asset->>'id', '') END
+                  ) AS file_id
                   UNION ALL
-                  SELECT NULLIF(comp.asset#>>'{hotVariantImageAsset,previewFileId}', '')
+                  SELECT COALESCE(
+                    CASE WHEN LOWER(LEFT(COALESCE(comp.asset#>>'{hotVariantImageAsset,thumbFileId}', ''), 14)) <> 'product-image-' THEN NULLIF(comp.asset#>>'{hotVariantImageAsset,thumbFileId}', '') END,
+                    CASE WHEN LOWER(LEFT(COALESCE(comp.asset#>>'{hotVariantImageAsset,id}', ''), 14)) <> 'product-image-' THEN NULLIF(comp.asset#>>'{hotVariantImageAsset,id}', '') END
+                  )
                   FROM jsonb_array_elements(
                     CASE
                       WHEN jsonb_typeof(r."payload"#>'{workbookDetail,competitors}') = 'array'
