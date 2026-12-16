@@ -43,64 +43,86 @@ export type AllocateSkuInput = {
   ttlMs?: number;
 };
 
+type SkuAllocationTx = Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0];
+
+export type AllocateSkuInTxInput = {
+  organizationId: string;
+  workspaceId: string;
+  ownerUserId: string;
+  now?: Date;
+  ttlMs?: number;
+};
+
+/**
+ * Allocate a fresh SKU inside an existing transaction. This is the shared core
+ * used both by the standalone allocate-sku endpoint and by the save path when a
+ * new-product draft collides with an already-persisted SKU (see POST /api/products).
+ * The advisory lock is transaction-scoped, so it serializes with other allocators
+ * and is held until the caller's transaction commits.
+ */
+export async function allocateSkuInTx(
+  tx: SkuAllocationTx,
+  input: AllocateSkuInTxInput,
+): Promise<{ sku: string; expiresAt: Date }> {
+  const { organizationId, workspaceId, ownerUserId } = input;
+  const now = input.now ?? new Date();
+  const ttlMs = input.ttlMs ?? DEFAULT_SKU_RESERVATION_TTL_MS;
+  const expiresAt = new Date(now.getTime() + ttlMs);
+
+  await tx.$executeRaw`
+    SELECT pg_advisory_xact_lock(
+      hashtextextended(${lockKey(organizationId, workspaceId)}, 0)
+    )
+  `;
+
+  // Abandoned forms: drop expired slots so their SKU can be reused.
+  await tx.productSkuReservation.deleteMany({
+    where: {
+      organizationId,
+      workspaceId,
+      expiresAt: { lte: now },
+    },
+  });
+
+  // Small bounded retry: with the advisory lock this normally succeeds first
+  // try. A retry only matters if another process outside this lock inserted
+  // the same SKU in the narrow window between our read and insert.
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const [persisted, reserved] = await Promise.all([
+      tx.productRecord.findMany({
+        where: { organizationId, workspaceId },
+        select: { sku: true },
+      }),
+      tx.productSkuReservation.findMany({
+        where: { organizationId, workspaceId, expiresAt: { gt: now } },
+        select: { sku: true },
+      }),
+    ]);
+    const sku = pickNextReservedSku(persisted.map(row => row.sku), reserved.map(row => row.sku));
+
+    try {
+      await tx.productSkuReservation.create({
+        data: { organizationId, workspaceId, sku, ownerUserId, expiresAt },
+      });
+      return { sku, expiresAt };
+    } catch (error) {
+      // Prisma P2002 = unique constraint (scope, sku). Recompute and retry.
+      const isUniqueViolation =
+        typeof error === "object" && error !== null && (error as { code?: string }).code === "P2002";
+      if (!isUniqueViolation || attempt === 4) throw error;
+    }
+  }
+  // Unreachable, but keeps the compiler honest about the loop's return path.
+  throw new Error("Unable to allocate SKU after retries");
+}
+
 /**
  * Atomically allocate and reserve a fresh SKU. Safe under concurrent callers:
  * the advisory lock serializes allocators within a scope, and the unique key
  * rejects any duplicate that slip through.
  */
 export async function allocateSkuForNewProduct(input: AllocateSkuInput): Promise<{ sku: string; expiresAt: Date }> {
-  const { prisma, organizationId, workspaceId, ownerUserId } = input;
-  const now = input.now ?? new Date();
-  const ttlMs = input.ttlMs ?? DEFAULT_SKU_RESERVATION_TTL_MS;
-  const expiresAt = new Date(now.getTime() + ttlMs);
-
-  return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`
-      SELECT pg_advisory_xact_lock(
-        hashtextextended(${lockKey(organizationId, workspaceId)}, 0)
-      )
-    `;
-
-    // Abandoned forms: drop expired slots so their SKU can be reused.
-    await tx.productSkuReservation.deleteMany({
-      where: {
-        organizationId,
-        workspaceId,
-        expiresAt: { lte: now },
-      },
-    });
-
-    // Small bounded retry: with the advisory lock this normally succeeds first
-    // try. A retry only matters if another process outside this lock inserted
-    // the same SKU in the narrow window between our read and insert.
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const [persisted, reserved] = await Promise.all([
-        tx.productRecord.findMany({
-          where: { organizationId, workspaceId },
-          select: { sku: true },
-        }),
-        tx.productSkuReservation.findMany({
-          where: { organizationId, workspaceId, expiresAt: { gt: now } },
-          select: { sku: true },
-        }),
-      ]);
-      const sku = pickNextReservedSku(persisted.map(row => row.sku), reserved.map(row => row.sku));
-
-      try {
-        await tx.productSkuReservation.create({
-          data: { organizationId, workspaceId, sku, ownerUserId, expiresAt },
-        });
-        return { sku, expiresAt };
-      } catch (error) {
-        // Prisma P2002 = unique constraint (scope, sku). Recompute and retry.
-        const isUniqueViolation =
-          typeof error === "object" && error !== null && (error as { code?: string }).code === "P2002";
-        if (!isUniqueViolation || attempt === 4) throw error;
-      }
-    }
-    // Unreachable, but keeps the compiler honest about the loop's return path.
-    throw new Error("Unable to allocate SKU after retries");
-  });
+  return input.prisma.$transaction((tx) => allocateSkuInTx(tx, input));
 }
 
 /**

@@ -1,7 +1,7 @@
 import { readAmazonProductsForSkus } from "@/lib/operations/amazon-products";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
-import { releaseSkuReservation } from "@/lib/products/sku-allocation-service";
+import { allocateSkuInTx, releaseSkuReservation } from "@/lib/products/sku-allocation-service";
 import { requireApiPermission } from "@/lib/auth/api-permissions";
 import { roleCanPerformAction, type RolePermissionMap } from "@/lib/accounts/permissions";
 import { isDatabaseUnavailableError } from "@/lib/db/is-database-unavailable-error";
@@ -811,7 +811,7 @@ export async function POST(request: Request) {
       module.getOrganizationRolePermissions(user.organizationId),
     );
 
-    let body: { product?: unknown; workspaceId?: unknown; accountId?: unknown; marketplace?: unknown };
+    let body: { product?: unknown; workspaceId?: unknown; accountId?: unknown; marketplace?: unknown; createNew?: unknown };
     try {
       const contentLength = Number(request.headers.get("content-length"));
       if (Number.isFinite(contentLength) && contentLength > maxProductPayloadBytes) {
@@ -828,7 +828,7 @@ export async function POST(request: Request) {
           { status: 413 },
         );
       }
-      body = JSON.parse(rawBody) as { product?: unknown; workspaceId?: unknown; accountId?: unknown; marketplace?: unknown };
+      body = JSON.parse(rawBody) as { product?: unknown; workspaceId?: unknown; accountId?: unknown; marketplace?: unknown; createNew?: unknown };
     } catch {
       return NextResponse.json(
         { error: "商品数据过大或上传内容不完整，请检查附件是否超过 10MB 后重新上传。" },
@@ -842,8 +842,16 @@ export async function POST(request: Request) {
 
     const product = normalizeProduct(body.product);
     const scope = workspaceScopeFromRequest(request, body as Record<string, unknown>);
+    // New-product forms reserve a SKU when they open (30-min TTL). If that
+    // reservation expired and somebody else saved the same SKU in the meantime,
+    // the draft's SKU now collides with a persisted record owned by another
+    // user. The user asked for a NEW product, not to edit that record, so rather
+    // than failing with "not owner" we silently allocate a fresh free SKU and
+    // save there. Editing an existing SKU never sets createNew, so this path
+    // cannot be used to hijack or duplicate another product.
+    const createNew = body.createNew === true;
     const persisted = await prisma.$transaction(async (tx) => {
-      const existingRecord = await tx.productRecord.findUnique({
+      let existingRecord = await tx.productRecord.findUnique({
         where: {
           organizationId_workspaceId_sku: {
             organizationId: user.organizationId,
@@ -852,6 +860,21 @@ export async function POST(request: Request) {
           },
         },
       });
+
+      // Collision on a new-product draft: reallocate to a fresh SKU and save as
+      // a brand new record. Done before the ownership check because the current
+      // user is (by definition) not the owner of the colliding SKU.
+      let productToPersist = product;
+      if (createNew && existingRecord) {
+        const allocated = await allocateSkuInTx(tx, {
+          organizationId: user.organizationId,
+          workspaceId: scope.workspaceId,
+          ownerUserId: user.id,
+        });
+        productToPersist = { ...product, sku: allocated.sku };
+        existingRecord = null;
+      }
+
       if (existingRecord && !canEditProducts) {
         throw new ProductWritePermissionError("edit");
       }
@@ -859,13 +882,18 @@ export async function POST(request: Request) {
         throw new ProductWritePermissionError("create");
       }
       const existingProduct = existingRecord?.payload as Partial<Product> | undefined;
-      const requestedRevision = typeof product.revision === "number" && Number.isInteger(product.revision)
-        ? product.revision
-        : undefined;
+      // A reallocated draft is a fresh create; never carry over the stale
+      // revision from the collided payload or the update would target the wrong
+      // SKU with an optimistic-lock value that does not belong to it.
+      const requestedRevision = !existingRecord
+        ? undefined
+        : typeof productToPersist.revision === "number" && Number.isInteger(productToPersist.revision)
+          ? productToPersist.revision
+          : undefined;
       const productToSave: Product = {
-        ...product,
-        id: existingRecord?.id ?? product.id,
-        videoPlan: product.videoPlan ?? existingProduct?.videoPlan,
+        ...productToPersist,
+        id: existingRecord?.id ?? productToPersist.id,
+        videoPlan: productToPersist.videoPlan ?? existingProduct?.videoPlan,
       };
 
       if (requiresConclusionExcel(productToSave) && !productToSave.conclusionExcelFile?.id) {

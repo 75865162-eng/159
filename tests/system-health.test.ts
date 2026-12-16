@@ -18,6 +18,7 @@ import {
   validateWeComWebhookUrl,
 } from "@/lib/notifications/wecom";
 import { nextAppVersionLabel, normalizeAppVersionLabel } from "@/lib/app-version";
+import { pickNextReservedSku } from "@/lib/products/sku-allocation-service";
 import { getProductListImage } from "@/lib/products/image-assets";
 import { productToDraft } from "@/components/products/product-workbench-data";
 import { createProductShellFromListItem } from "@/components/products/product-workbench-data";
@@ -341,6 +342,23 @@ test("nextSku uses the 0000-9999 range before switching to letter-prefixed SKUs"
   assert.equal(nextSku([{ sku: "0000" }]), "0001");
   assert.equal(nextSku([{ sku: "9999" }]), "A001");
   assert.equal(nextSku([{ sku: "A999" }]), "B001");
+});
+
+test("pickNextReservedSku skips persisted and reserved SKUs when reallocating after a collision", () => {
+  // A new-product draft reserved 0040, but another user saved 0040 and 0041
+  // while the form was open, and a third form still holds 0042 as a reservation.
+  // Reallocation must return the next truly free SKU (0043), never a taken one.
+  assert.equal(
+    pickNextReservedSku(["0039", "0040", "0041"], ["0042"]),
+    "0043",
+  );
+  // Reservations alone also push the next SKU forward.
+  assert.equal(pickNextReservedSku(["0039"], ["0040", "0041"]), "0042");
+  // No collisions at all still returns max+1.
+  assert.equal(pickNextReservedSku(["0039", "0042"], []), "0043");
+  // Letter-prefixed SKUs sort above numeric ones in parseSkuSequence, so the
+  // shared nextSku logic advances from the highest sequence (A001 -> A002).
+  assert.equal(pickNextReservedSku(["0040", "A001"], []), "A002");
 });
 
 test("Amazon link helpers tolerate missing legacy values", () => {

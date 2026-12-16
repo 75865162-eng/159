@@ -1053,11 +1053,15 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
     }
   }
 
-  async function persistProduct(product: Product, workspaceId = readCurrentWorkspaceId()) {
+  async function persistProduct(product: Product, workspaceId = readCurrentWorkspaceId(), createNew = false) {
     const response = await fetch("/api/products", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ product, workspaceId }),
+      // createNew tells the server this is a fresh product draft, not an edit.
+      // If the reserved SKU was taken by someone else while the form was open,
+      // the server silently reallocates a free SKU and saves there, so the user
+      // never hits a confusing "not owner" error on a brand-new product.
+      body: JSON.stringify({ product, workspaceId, createNew }),
     });
     const data = (await response.json()) as { product?: Product; error?: string; conflict?: boolean; currentRevision?: number };
 
@@ -1085,7 +1089,11 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
       createdAt: existing?.createdAt ?? formatDateTime(new Date()),
     };
     try {
-      const savedProduct = await persistProduct(nextProduct, workspaceId);
+      // A fresh draft (no activeProduct) is a create. If its reserved SKU was
+      // taken meanwhile, the server reallocates a free one and returns it in
+      // savedProduct; the list/cache updates below use that returned SKU, so the
+      // new product opens normally. Editing an existing SKU stays a plain edit.
+      const savedProduct = await persistProduct(nextProduct, workspaceId, !existing);
       invalidateProductRequestCaches();
       productDetailCache.set(getProductDetailCacheKeyWithMode(workspaceId, savedProduct.sku, true), savedProduct);
       pendingProductRef.current = {
