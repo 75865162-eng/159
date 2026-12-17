@@ -32,6 +32,7 @@ import { ProductRecordRevisionConflictError } from "@/lib/products/product-recor
 import { InvalidProductStatusError } from "@/lib/products/status-machine";
 import { saveProductAggregate } from "@/lib/products/product-aggregate-service";
 import { ProductWritePermissionError } from "@/lib/products/sku-permission";
+import { mergeProductFieldsOnConflict } from "@/lib/products/product-field-merge";
 import { calculateExcelPricing } from "@/components/products/product-workbench-utils";
 import type { TrialPriceRow } from "@/components/products/product-workbench-model";
 
@@ -881,7 +882,7 @@ export async function POST(request: Request) {
       if (!existingRecord && !canCreateProducts) {
         throw new ProductWritePermissionError("create");
       }
-      const existingProduct = existingRecord?.payload as Partial<Product> | undefined;
+      const existingProduct = existingRecord?.payload as Product | undefined;
       // A reallocated draft is a fresh create; never carry over the stale
       // revision from the collided payload or the update would target the wrong
       // SKU with an optimistic-lock value that does not belong to it.
@@ -890,10 +891,58 @@ export async function POST(request: Request) {
         : typeof productToPersist.revision === "number" && Number.isInteger(productToPersist.revision)
           ? productToPersist.revision
           : undefined;
+
+      // Optimistic-lock merge: when the editor was opened on an older revision
+      // and somebody else saved in the meantime, try a field-level three-way
+      // merge instead of rejecting the whole save. The client's revision is the
+      // base version; its exact payload is recoverable from DataChangeVersion.
+      // Fields the user actually edited win; untouched fields keep the server's
+      // latest value, so concurrent edits on *different* fields both survive.
+      // Server-owned keys are never taken from the client. If no base snapshot
+      // exists, fall through to the normal CAS path (which rejects with 409).
+      let effectiveRevision = requestedRevision;
+      let mergedProduct = productToPersist;
+      let autoMerged = false;
+      if (
+        existingRecord &&
+        existingProduct &&
+        requestedRevision !== undefined &&
+        requestedRevision !== existingRecord.revision &&
+        requestedRevision >= 1
+      ) {
+        const baseVersion = await tx.dataChangeVersion.findUnique({
+          where: {
+            organizationId_workspaceId_entityType_entityId_version: {
+              organizationId: user.organizationId,
+              workspaceId: scope.workspaceId,
+              entityType: "product",
+              entityId: productToPersist.sku,
+              version: requestedRevision,
+            },
+          },
+        });
+        if (baseVersion) {
+          const merged = mergeProductFieldsOnConflict({
+            base: baseVersion.payload as Product,
+            form: productToPersist,
+            latest: existingProduct,
+          });
+          mergedProduct = merged.product;
+          effectiveRevision = existingRecord.revision;
+          autoMerged = true;
+          console.info("[api/products] auto-merged stale edit", {
+            sku: productToPersist.sku,
+            baseRevision: requestedRevision,
+            serverRevision: existingRecord.revision,
+            changedKeys: merged.changedKeys,
+          });
+        }
+      }
+
       const productToSave: Product = {
-        ...productToPersist,
-        id: existingRecord?.id ?? productToPersist.id,
-        videoPlan: productToPersist.videoPlan ?? existingProduct?.videoPlan,
+        ...mergedProduct,
+        id: existingRecord?.id ?? mergedProduct.id,
+        videoPlan: mergedProduct.videoPlan ?? existingProduct?.videoPlan,
       };
 
       if (requiresConclusionExcel(productToSave) && !productToSave.conclusionExcelFile?.id) {
@@ -904,7 +953,7 @@ export async function POST(request: Request) {
         product: productToSave,
         user,
         scope: { ...scope, organizationId: user.organizationId },
-        expectedRevision: requestedRevision,
+        expectedRevision: effectiveRevision,
         existingRecord,
         skuPermission: { actor: { id: user.id, role: user.role }, rolePermissions },
       });
@@ -922,6 +971,7 @@ export async function POST(request: Request) {
         productToSave: saved.product,
         outboxEventId: saved.outboxEventId,
         projectionEventId: saved.projectionEventId,
+        autoMerged,
       };
     });
 
