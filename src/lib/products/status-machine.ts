@@ -8,7 +8,7 @@ const transitions: Record<ProductStatus, readonly ProductStatus[]> = {
   design_in_progress: ["design_in_progress", "ops_review", "listing_confirming", "canceled", "patent_risk"],
   listing_confirming: ["listing_confirming", "design_in_progress", "listed", "canceled", "patent_risk"],
   listed: ["listed", "delisted", "patent_risk"],
-  canceled: ["canceled"],
+  canceled: ["canceled", "developing"],
   delisted: ["delisted", "developing", "listing_confirming", "patent_risk"],
   patent_risk: ["patent_risk", "developing", "canceled"],
 };

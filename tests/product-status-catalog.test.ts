@@ -21,6 +21,7 @@ test("product status machine allows forward workflow and rejects terminal rollba
   assert.equal(canTransitionProductStatus("developing", "design_in_progress"), false);
   assert.equal(canTransitionProductStatus("listed", "developing"), false);
   assert.equal(canTransitionProductStatus("delisted", "developing"), true);
+  assert.equal(canTransitionProductStatus("canceled", "developing"), true);
   assert.throws(
     () => assertProductStatusTransition("listed", "developing"),
     (error) => error instanceof InvalidProductStatusError,
