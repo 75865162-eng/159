@@ -56,7 +56,6 @@ import {
   excelCellStyleToGalleryStyle,
   excelCellToText,
   galleryCellKey,
-  imageExtension,
   mergeGalleryCellStyle,
   normalizeGalleryRedRanges,
   setExcelCellText,
@@ -1925,6 +1924,45 @@ function ImagesSection({
     URL.revokeObjectURL(url);
   }
 
+  // Gallery images restored from a save carry a server asset URL (/api/assets/...)
+  // instead of an inline data URL, and they are webp. ExcelJS can only embed
+  // jpeg/png/gif, so fetch the bytes and re-encode through a canvas to PNG.
+  // This also handles legacy inline data URLs, keeping the export identical.
+  async function resolveImageForExcel(url: string): Promise<{ base64: string; extension: "jpeg" | "png" | "gif" } | null> {
+    if (!url) return null;
+    try {
+      const response = await fetch(url);
+      if (!response.ok) return null;
+      const blob = await response.blob();
+      const mime = blob.type || (url.match(/^data:(image\/[a-z]+)/i)?.[1] ?? "");
+      if (mime === "image/gif") {
+        return { base64: await blobToDataUrl(blob), extension: "gif" };
+      }
+      if (typeof createImageBitmap === "function" && typeof document !== "undefined") {
+        try {
+          const bitmap = await createImageBitmap(blob);
+          const canvas = document.createElement("canvas");
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const context = canvas.getContext("2d");
+          if (context) {
+            context.drawImage(bitmap, 0, 0);
+            bitmap.close();
+            return { base64: canvas.toDataURL("image/png"), extension: "png" };
+          }
+          bitmap.close();
+        } catch {
+          // fall through to direct embedding for already-supported formats
+        }
+      }
+      if (mime === "image/jpeg") return { base64: await blobToDataUrl(blob), extension: "jpeg" };
+      if (mime === "image/png") return { base64: await blobToDataUrl(blob), extension: "png" };
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   async function handleExportGalleryExcel() {
     setExcelBusy(true);
     setExcelError("");
@@ -2006,26 +2044,29 @@ function ImagesSection({
       );
       worksheet.getRow(aplusRowNumber).height = 72;
 
-      imageRowLabels.forEach((_, imageIndex) => {
+      for (let imageIndex = 0; imageIndex < imageRowLabels.length; imageIndex += 1) {
         const rowNumber = imageIndex + 2;
         worksheet.getRow(rowNumber).height = 150;
         worksheet.getCell(rowNumber, 1).value =
           `${imageRowLabels[imageIndex]}\n${ownImages.imageNotes?.[imageIndex] ?? ""}`.trim();
 
-        dataColumns.forEach((column, columnIndex) => {
+        for (let columnIndex = 0; columnIndex < dataColumns.length; columnIndex += 1) {
+          const column = dataColumns[columnIndex];
           const image = column.images[imageIndex];
-          if (!image?.url?.startsWith("data:image/")) return;
+          if (!image?.url) continue;
+          const resolved = await resolveImageForExcel(image.url);
+          if (!resolved) continue;
           const imageId = workbook.addImage({
-            base64: image.url,
-            extension: imageExtension(image),
+            base64: resolved.base64,
+            extension: resolved.extension,
           });
           worksheet.addImage(imageId, {
             tl: { col: columnIndex + 1.08, row: rowNumber - 0.92 },
             ext: { width: 170, height: 140 },
           });
           worksheet.getCell(rowNumber, columnIndex + 2).value = image.name;
-        });
-      });
+        }
+      }
 
       worksheet.eachRow((row) => {
         row.eachCell((cell) => {
